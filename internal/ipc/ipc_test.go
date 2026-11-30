@@ -1,8 +1,11 @@
 package ipc
 
 import (
+	"fmt"
 	"net"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +67,60 @@ func TestSecondInstanceIsRefused(t *testing.T) {
 	}
 }
 
+// Plusieurs hooks simultanés lancent chacun l'application : un seul processus
+// doit écouter, les autres doivent s'effacer avec ErrRunning, jamais une erreur
+// de bind (« bind: An invalid argument was supplied » sous Windows).
+func TestSimultaneousStartsOneWinner(t *testing.T) {
+	isolate(t)
+	const n = 6
+	at := strconv.FormatInt(time.Now().Add(800*time.Millisecond).UnixNano(), 10)
+	outs := make([]chan string, n)
+	for i := range outs {
+		outs[i] = make(chan string, 1)
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRaceHelper$", "-test.v")
+		cmd.Env = append(os.Environ(), "PEONS_RACE_AT="+at)
+		go func(ch chan string) {
+			out, _ := cmd.CombinedOutput()
+			ch <- string(out)
+		}(outs[i])
+	}
+	won := 0
+	for _, ch := range outs {
+		switch out := <-ch; {
+		case strings.Contains(out, "RACE:won"):
+			won++
+		case strings.Contains(out, "RACE:running"):
+		default:
+			t.Errorf("instance en échec : %s", out)
+		}
+	}
+	if won != 1 {
+		t.Errorf("%d instances écoutent, attendu 1", won)
+	}
+}
+
+// TestRaceHelper n'est pas un test : TestSimultaneousStartsOneWinner relance le
+// binaire de test dessus pour avoir de vrais processus concurrents.
+func TestRaceHelper(t *testing.T) {
+	at, err := strconv.ParseInt(os.Getenv("PEONS_RACE_AT"), 10, 64)
+	if err != nil {
+		t.Skip("processus auxiliaire de TestSimultaneousStartsOneWinner")
+	}
+	for time.Now().UnixNano() < at { // tous partent au même instant
+	}
+	s, err := Listen(func(session.Event) {})
+	switch {
+	case err == ErrRunning:
+		fmt.Println("RACE:running")
+	case err != nil:
+		fmt.Println("RACE:fail", err)
+	default:
+		fmt.Println("RACE:won")
+		time.Sleep(1500 * time.Millisecond) // les autres doivent la trouver en place
+		s.Close()
+	}
+}
+
 func TestStaleSocketIsReplaced(t *testing.T) {
 	isolate(t)
 	s, _ := listen(t)
@@ -73,6 +130,7 @@ func TestStaleSocketIsReplaced(t *testing.T) {
 	s.ln.(*net.UnixListener).SetUnlinkOnClose(false)
 	s.ln.Close()
 	<-s.done
+	s.lock.Close() // le système relâche le verrou d'un processus mort
 	if _, err := os.Stat(path); err != nil {
 		t.Skip("cette plateforme a retiré le fichier :", err)
 	}

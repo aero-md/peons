@@ -88,6 +88,7 @@ func Running() bool {
 // Server reçoit les événements.
 type Server struct {
 	ln     net.Listener
+	lock   *os.File // verrou d'instance, tenu jusqu'à Close
 	cancel context.CancelFunc
 	done   chan struct{}
 }
@@ -104,16 +105,29 @@ func Listen(handle func(session.Event)) (*Server, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	if Running() {
+	// Plusieurs hooks simultanés lancent chacun l'application. Sans verrou, deux
+	// instances passaient le test « quelqu'un écoute ? », se supprimaient la
+	// socket l'une à l'autre, et le bind échouait (« Only one usage… », ou
+	// « An invalid argument was supplied » sur un fichier en cours de
+	// suppression), quand les deux n'écoutaient pas chacune de leur côté.
+	// Seul le détenteur du verrou touche à la socket. Le fichier .lock reste sur
+	// le disque : le supprimer rouvrirait la course.
+	lk, err := lock(path + ".lock")
+	if err != nil {
+		return nil, err
+	}
+	if Running() { // une version d'avant le verrou peut encore tourner
+		lk.Close()
 		return nil, ErrRunning
 	}
 	os.Remove(path) // reste d'un plantage : personne n'écoute dessus
 	ln, err := net.Listen("unix", path)
 	if err != nil {
+		lk.Close()
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{ln: ln, cancel: cancel, done: make(chan struct{})}
+	s := &Server{ln: ln, lock: lk, cancel: cancel, done: make(chan struct{})}
 	go s.serve(ctx, handle)
 	return s, nil
 }
@@ -123,6 +137,7 @@ func (s *Server) Close() {
 	s.cancel()
 	s.ln.Close() // net supprime le fichier d'une socket qu'il a créée
 	<-s.done
+	s.lock.Close() // après la suppression de la socket, sinon on effacerait celle du suivant
 }
 
 func (s *Server) serve(ctx context.Context, handle func(session.Event)) {
