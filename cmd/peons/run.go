@@ -66,11 +66,11 @@ const (
 	maxScale     = 8
 
 	// Taille de l'étiquette de survol, indépendante de celle des clawd : multiple de
-	// l'échelle de l'écran, par pas de tipStep.
+	// l'échelle de l'écran, par pas de tipStep (un quart).
 	defaultTipSize = 1.0
 	minTipSize     = 1.0
 	maxTipSize     = 4.0
-	tipStep        = 0.5
+	tipStep        = 0.25
 
 	// trimAfter : calme après lequel le tas est rendu au système d'exploitation.
 	trimAfter = 20 * time.Second
@@ -405,7 +405,7 @@ func (a *app) setTipSize(s float64) {
 	a.savePrefs()
 }
 
-// fmtTipSize : « 1× », « 1,5× ».
+// fmtTipSize : « 1× », « 1,5× », « 1,25× ».
 func fmtTipSize(s float64) string {
 	return strings.Replace(strconv.FormatFloat(s, 'f', -1, 64), ".", ",", 1) + "×"
 }

@@ -2,14 +2,16 @@ package main
 
 import (
 	"image"
+	"slices"
 	"time"
 	"unsafe"
 
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gobold"
-	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/sys/windows"
+
+	"peons/assets"
+	"peons/internal/avatar"
 )
 
 const (
@@ -27,10 +29,11 @@ const (
 	htBottomLeft  = 16
 	htBottomRight = 17
 
-	wmGetMinMaxInfo = 0x0024
-	wmKeyDown       = 0x0100
-	wmMouseWheel    = 0x020A
-	vkEscape        = 0x1B
+	wmGetMinMaxInfo  = 0x0024
+	wmKeyDown        = 0x0100
+	wmMouseWheel     = 0x020A
+	wmCaptureChanged = 0x0215
+	vkEscape         = 0x1B
 
 	swShow    = 5
 	swRestore = 9
@@ -67,27 +70,23 @@ func (a *app) openSettings() {
 		return
 	}
 	scale := a.ov.DisplayScale()
-	s := &settings{a: a, scale: scale}
-	regular, err := opentype.Parse(goregular.TTF)
-	if err != nil {
-		logf("réglages : police illisible : %v", err)
+	s := &settings{a: a, scale: scale, k: pixelUnit(scale)}
+	if err := s.loadFaces(); err != nil {
+		logf("réglages : police : %v", err)
+		s.closeFaces()
 		return
 	}
-	bold, err := opentype.Parse(gobold.TTF)
-	if err != nil {
-		logf("réglages : police illisible : %v", err)
-		return
+	clawd, err := a.char.Compose("normal", 0, "neutral")
+	if err == nil {
+		s.pics[picClawd], s.pics[picClawdOff] = handlePics(clawd, s.k)
+	} else {
+		logf("réglages : clawd des glissières : %v", err)
 	}
-	for i := range s.faces {
-		f := regular
-		if styleBoldFace[i] {
-			f = bold
-		}
-		s.faces[i], err = opentype.NewFace(f, &opentype.FaceOptions{Size: styleSize[i] * scale, DPI: 72, Hinting: font.HintingFull})
-		if err != nil {
-			logf("réglages : police : %v", err)
-			return
-		}
+	if tex, err := avatar.LoadImage(assets.FS, "ui/dirt.png"); err == nil {
+		m := dirtScale * s.k
+		s.backdrop = toCanvas(blurTile(tex, m, dirtBlur*float64(m)), 1)
+	} else {
+		logf("réglages : texture de terre : %v", err)
 	}
 	s.W = s.p(setW)
 	// sous l'overlay, comme le panneau de l'ancienne app (ou là où il apparaîtra si caché)
@@ -125,8 +124,8 @@ func (a *app) openSettings() {
 	}
 	s.hwnd = hwnd
 	a.set = s // avant l'affichage : la fenêtre reçoit tout de suite ses premiers messages
-	if img, err := a.char.Compose("normal", 0, "neutral"); err == nil {
-		if s.icon = iconFromImage(img); s.icon != 0 {
+	if clawd != nil {
+		if s.icon = iconFromImage(clawd); s.icon != 0 {
 			procSendMessage.Call(hwnd, wmSetIcon, iconBig, s.icon)
 			procSendMessage.Call(hwnd, wmSetIcon, iconSmall, s.icon)
 		}
@@ -189,9 +188,32 @@ func (s *settings) present() {
 	procReleaseDC.Call(s.hwnd, dc)
 }
 
+// loadFaces crée la police de chaque style : une face par corps, partagée par les
+// styles de même corps.
+func (s *settings) loadFaces() error {
+	px, err := pixelFont()
+	if err != nil {
+		return err
+	}
+	bySize := map[int]font.Face{}
+	for i := range s.faces {
+		size := styleSize[i]
+		if bySize[size] == nil {
+			face, err := opentype.NewFace(px, &opentype.FaceOptions{Size: float64(fontPx * size * s.k), DPI: 72, Hinting: font.HintingNone})
+			if err != nil {
+				return err
+			}
+			bySize[size] = face
+		}
+		s.faces[i] = bySize[size]
+	}
+	return nil
+}
+
+// closeFaces ferme chaque face une fois (des styles la partagent).
 func (s *settings) closeFaces() {
-	for _, f := range s.faces {
-		if f != nil {
+	for i, f := range s.faces {
+		if f != nil && !slices.Contains(s.faces[:i], f) {
 			f.Close()
 		}
 	}
@@ -278,8 +300,21 @@ func settingsWndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		case wmMouseWheel:
 			s.wheel(float64(int16(wparam>>16)) / 120)
 			return 0
+		case wmLButtonDown:
+			if s.press(int(int16(lparam)), int(int16(lparam>>16))) {
+				procSetCapture.Call(hwnd) // la glissière suit la souris même hors de la fenêtre
+			}
+			return 0
 		case wmLButtonUp:
+			if s.dragKey != "" { // fin du glisser : pas un clic
+				s.dragKey = ""
+				procReleaseCapture.Call()
+				return 0
+			}
 			s.release(int(int16(lparam)), int(int16(lparam>>16)))
+			return 0
+		case wmCaptureChanged: // capture perdue (Alt+Tab, fenêtre système…) : on lâche
+			s.dragKey = ""
 			return 0
 		}
 	}

@@ -20,7 +20,7 @@ import (
 // layeredTip : l'étiquette de survol, une petite fenêtre superposée qui laisse
 // passer la souris (WS_EX_TRANSPARENT). Le texte est dessiné avec PxPlus IBM EGA
 // 8x14 (assets/), à 16 px de corps × f : pour un f entier, un pixel de la police
-// vaut exactement f pixels d'écran, donc le texte reste net ; pour un demi (1,5×…),
+// vaut exactement f pixels d'écran, donc le texte reste net ; pour une fraction (1,25×, 1,5×…),
 // un pixel de police tombe à cheval sur deux pixels d'écran et le texte est lissé.
 type layeredTip struct {
 	hwnd  uintptr
@@ -85,12 +85,9 @@ func (t *layeredTip) create() error {
 	return nil
 }
 
-// loadFace donne la police au corps de 16×f pixels (la création est coûteuse :
-// elle est gardée tant que f ne change pas).
-func (t *layeredTip) loadFace(f float64) (font.Face, error) {
-	if t.face != nil && t.faceF == f {
-		return t.face, nil
-	}
+// pixelFont : PxPlus IBM EGA 8x14 (assets/), lue une fois pour l'étiquette et la
+// fenêtre de réglages.
+func pixelFont() (*opentype.Font, error) {
 	tipFontOnce.Do(func() {
 		data, err := assets.FS.ReadFile("PxPlus_IBM_EGA_8x14.ttf")
 		if err != nil {
@@ -99,10 +96,20 @@ func (t *layeredTip) loadFace(f float64) (font.Face, error) {
 		}
 		tipFont, tipFontErr = opentype.Parse(data)
 	})
-	if tipFontErr != nil {
-		return nil, tipFontErr
+	return tipFont, tipFontErr
+}
+
+// loadFace donne la police au corps de 16×f pixels (la création est coûteuse :
+// elle est gardée tant que f ne change pas).
+func (t *layeredTip) loadFace(f float64) (font.Face, error) {
+	if t.face != nil && t.faceF == f {
+		return t.face, nil
 	}
-	face, err := opentype.NewFace(tipFont, &opentype.FaceOptions{Size: 16 * f, DPI: 72, Hinting: font.HintingNone})
+	px, err := pixelFont()
+	if err != nil {
+		return nil, err
+	}
+	face, err := opentype.NewFace(px, &opentype.FaceOptions{Size: 16 * f, DPI: 72, Hinting: font.HintingNone})
 	if err != nil {
 		return nil, err
 	}

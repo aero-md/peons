@@ -20,8 +20,8 @@ func TestTipUnitsUnchangedForWholeSizes(t *testing.T) {
 	}
 }
 
-// Chaque demi-pas agrandit l'étiquette, en largeur et en hauteur.
-func TestTipGrowsWithEachHalfStep(t *testing.T) {
+// Chaque pas (un quart) agrandit l'étiquette, en largeur et en hauteur.
+func TestTipGrowsWithEachStep(t *testing.T) {
 	info := tipInfo{
 		Name: "Une session", Sub: "peons", State: "travaille", Since: "3 min 05 s", Tool: "Bash",
 		ContextOK: true, Fraction: 0.4, Remaining: 120_000, WindowSize: 200_000,

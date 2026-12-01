@@ -20,7 +20,7 @@ type Prefs struct {
 	NeutralMin int  `json:"neutral_min,omitempty"`
 	SadMin     int  `json:"sad_min,omitempty"`
 	Scale      int  `json:"scale,omitempty"` // pixels d'écran par pixel de sprite ; 0 : défaut
-	// TipSize : taille de l'étiquette de survol, par demi-pas (1, 1,5, 2…) ; 0 : défaut.
+	// TipSize : taille de l'étiquette de survol, par quarts (1, 1,25, 1,5…) ; 0 : défaut.
 	// TipScale est l'ancienne clé, entière : lue tant que TipSize est à zéro, effacée
 	// au premier réglage (une nouvelle clé, pour qu'un ancien exe lise encore le fichier).
 	TipSize    float64 `json:"tip_size,omitempty"`
@@ -32,6 +32,8 @@ type Prefs struct {
 	IslandSections int  `json:"island_sections,omitempty"`
 	// HideIsland : pas d'île, la fenêtre se réduit aux bonhommes.
 	HideIsland bool `json:"hide_island,omitempty"`
+	// DetailFolded : le panneau « Détail » des réglages est replié à son titre.
+	DetailFolded bool `json:"detail_folded,omitempty"`
 }
 
 func path() (string, error) {

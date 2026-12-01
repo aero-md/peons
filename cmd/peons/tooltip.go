@@ -33,7 +33,7 @@ type tipInfo struct {
 	Remaining   int     // tokens restants
 	WindowSize  int
 	Anchor      image.Rectangle // le bonhomme, en pixels d'écran
-	ScaleFactor float64         // facteur d'agrandissement de l'étiquette, entier ou demi (voir tipScale)
+	ScaleFactor float64         // facteur d'agrandissement de l'étiquette, entier, demi ou quart (voir tipScale)
 }
 
 const (
@@ -87,7 +87,7 @@ func (a *app) refreshTip(now time.Time) {
 	snap := v.sess.Snapshot(now)
 	info := tipInfo{
 		Name:        truncate(nameOf(v.sess), maxNameLen),
-		State:       stateLabel(snap, a.cfg.Resolve(snap, now)),
+		State:       stateLabel(snap),
 		Since:       fmtDur(now.Sub(snap.Since)),
 		Tool:        truncate(v.sess.Tool, maxNameLen),
 		ScaleFactor: tipScale(a.tipSize, a.ov.DisplayScale()),
@@ -111,11 +111,12 @@ func (a *app) refreshTip(now time.Time) {
 // tipScale : le facteur de l'étiquette, c'est-à-dire sa taille réglée (size,
 // indépendante de celle des clawd) multipliée par l'échelle de l'écran, arrondi au
 // pas de la taille : à l'entier pour une taille entière (la police reste nette, comme
-// avant les demi-pas), au demi pour une demi-taille (police lissée).
+// avant les fractions), au demi pour une demi-taille, au quart pour un quart (police
+// lissée).
 func tipScale(size, display float64) float64 {
 	step := 1.0
-	if size != math.Trunc(size) {
-		step = tipStep
+	for step > tipStep && size/step != math.Trunc(size/step) {
+		step /= 2
 	}
 	return max(1, math.Round(display*size/step)*step)
 }
