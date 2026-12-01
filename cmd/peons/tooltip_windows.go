@@ -22,13 +22,18 @@ import (
 // 8x14 (assets/), à 16 px de corps × f : pour un f entier, un pixel de la police
 // vaut exactement f pixels d'écran, donc le texte reste net ; pour une fraction (1,25×, 1,5×…),
 // un pixel de police tombe à cheval sur deux pixels d'écran et le texte est lissé.
+//
+// Le fond est l'acrylique de DWM (flou de ce qu'il y a derrière, teinte gris foncé
+// très opaque, grain) : l'image laisse le fond transparent et DWM le remplit. Sans
+// acrylique (refusé par le système), le fond est un gris foncé presque opaque.
 type layeredTip struct {
-	hwnd  uintptr
-	dib   dibSection
-	img   *image.RGBA // l'étiquette en RGBA prémultiplié, avant conversion en BGRA
-	face  font.Face
-	faceF float64
-	shown bool
+	hwnd    uintptr
+	dib     dibSection
+	img     *image.RGBA // l'étiquette en RGBA prémultiplié, avant conversion en BGRA
+	face    font.Face
+	faceF   float64
+	shown   bool
+	acrylic bool // DWM peint le fond (voir enableAcrylic)
 }
 
 var (
@@ -82,7 +87,37 @@ func (t *layeredTip) create() error {
 		return fmt.Errorf("CreateWindowEx : %w", err)
 	}
 	t.hwnd = hwnd
+	t.acrylic = enableAcrylic(hwnd, tipTint)
 	return nil
+}
+
+var procSetWindowComposition = user32.NewProc("SetWindowCompositionAttribute")
+
+// enableAcrylic donne à la fenêtre le fond acrylique de DWM : ce qu'il y a derrière,
+// flouté, sous la teinte tint (opacité comprise) et un grain. Il remplit les pixels
+// que l'image laisse transparents, y compris dans une fenêtre superposée
+// (UpdateLayeredWindow : vérifié). SetWindowCompositionAttribute n'est pas documentée
+// mais existe depuis Windows 10 1803 ; faux si elle manque ou refuse.
+func enableAcrylic(hwnd uintptr, tint color.NRGBA) bool {
+	if procSetWindowComposition.Find() != nil {
+		return false
+	}
+	const (
+		wcaAccentPolicy               = 19
+		accentEnableAcrylicBlurBehind = 4
+	)
+	policy := struct {
+		state, flags int32
+		color        uint32 // AABBGGRR
+		animation    int32
+	}{state: accentEnableAcrylicBlurBehind, color: uint32(tint.A)<<24 | uint32(tint.B)<<16 | uint32(tint.G)<<8 | uint32(tint.R)}
+	data := struct {
+		attrib int32
+		data   unsafe.Pointer
+		size   uintptr
+	}{wcaAccentPolicy, unsafe.Pointer(&policy), unsafe.Sizeof(policy)}
+	r, _, _ := procSetWindowComposition.Call(hwnd, uintptr(unsafe.Pointer(&data)))
+	return r != 0
 }
 
 // pixelFont : PxPlus IBM EGA 8x14 (assets/), lue une fois pour l'étiquette et la
@@ -144,12 +179,14 @@ func premul(r, g, b, a uint8) color.RGBA {
 	return color.RGBA{uint8(uint16(r) * uint16(a) / 255), uint8(uint16(g) * uint16(a) / 255), uint8(uint16(b) * uint16(a) / 255), a}
 }
 
+// Des gris neutres, sans la pointe de bleu d'avant.
 var (
-	tipBg     = premul(0x0b, 0x12, 0x20, 0xf5)
-	tipBorder = premul(0x47, 0x55, 0x69, 0xff)
-	tipText   = premul(0xe2, 0xe8, 0xf0, 0xff)
-	tipMuted  = premul(0x94, 0xa3, 0xb8, 0xff)
-	tipTrack  = premul(0x1e, 0x29, 0x3b, 0xff)
+	tipTint   = color.NRGBA{0x1c, 0x1c, 0x1c, 0x99} // teinte de l'acrylique : gris foncé à 60 %
+	tipBg     = premul(0x1c, 0x1c, 0x1c, 0xf5)      // fond sans acrylique
+	tipBorder = premul(0x55, 0x55, 0x55, 0xff)
+	tipText   = premul(0xec, 0xec, 0xec, 0xff)
+	tipMuted  = premul(0xa3, 0xa3, 0xa3, 0xff)
+	tipTrack  = premul(0x12, 0x12, 0x12, 0xff)
 )
 
 // barColor : vert quand il reste de la place, jaune à mi-course, rouge à la limite.
@@ -266,7 +303,11 @@ func (t *layeredTip) compose(info tipInfo, face font.Face, u tipUnits) {
 	}
 	fill := func(r image.Rectangle, c color.RGBA) { draw.Draw(t.img, r, &image.Uniform{c}, image.Point{}, draw.Src) }
 	fill(t.img.Bounds(), tipBorder)
-	fill(t.img.Bounds().Inset(bw), tipBg)
+	bg := tipBg
+	if t.acrylic {
+		bg = color.RGBA{} // transparent : DWM y met l'acrylique
+	}
+	fill(t.img.Bounds().Inset(bw), bg)
 	asc := face.Metrics().Ascent.Ceil()
 	text := func(x, y int, s string, c color.RGBA) {
 		d := &font.Drawer{Dst: t.img, Src: &image.Uniform{c}, Face: face, Dot: fixed.P(x, y+asc)}
