@@ -44,6 +44,12 @@ const (
 	// AgentExpire : un sous-agent sans le moindre événement depuis ce délai est oublié —
 	// filet de sécurité si son SubagentStop n'arrive jamais (session tuée).
 	AgentExpire = 2 * time.Minute
+	// UnusedAfter : une session ouverte qui n'a jamais servi (ni prompt, ni outil) depuis
+	// ce délai n'a plus de bonhomme (voir Visible). Le daemon des sessions en arrière-plan
+	// de Claude Code garde une session d'avance (« spare ») qui attend son job, et le
+	// terminal qui a lancé un job en arrière-plan reste en vie à côté de lui : deux
+	// processus vivants, que personne ne sollicite. Le premier prompt les fait revenir.
+	UnusedAfter = 3 * time.Minute
 )
 
 // AgentKind est l'état d'un sous-agent, tel qu'il est symbolisé au-dessus du clawd.
@@ -121,6 +127,7 @@ type Session struct {
 	Recent      []string  // derniers événements, du plus ancien au plus récent
 	PID         uint32
 	Started     int64
+	used        bool                  // a servi : autre chose qu'un SessionStart de lancement (voir UnusedAfter)
 	agents      map[string]*agentInfo // sous-agents vivants, par agent_id
 	agentSeq    int                   // compteur d'apparition des sous-agents
 	resuming    time.Time             // SessionEnd « resume » ou « clear » reçu : elle attend sa suite, puis part
@@ -157,10 +164,35 @@ func (sess *Session) TakeRelay() (*Session, Relay) {
 type Store struct {
 	sessions []*Session
 	nextLive time.Time
+	// KeepUnused garde leur bonhomme aux sessions qui n'ont jamais servi (voir
+	// UnusedAfter) : celles de la démo ne reçoivent pas forcément de prompt.
+	KeepUnused bool
 }
 
 // Sessions donne les sessions dans l'ordre d'affichage. Le slice appartient au Store.
 func (s *Store) Sessions() []*Session { return s.sessions }
+
+// Visible donne les sessions qui ont un bonhomme, dans l'ordre d'affichage : toutes,
+// sauf celles qui n'ont jamais servi depuis UnusedAfter (si KeepUnused n'est pas mis).
+// Le slice appartient au Store quand rien n'est caché.
+func (s *Store) Visible(now time.Time) []*Session {
+	i := slices.IndexFunc(s.sessions, func(sess *Session) bool { return !sess.shown(now) })
+	if i < 0 || s.KeepUnused {
+		return s.sessions
+	}
+	out := slices.Clone(s.sessions[:i])
+	for _, sess := range s.sessions[i+1:] {
+		if sess.shown(now) {
+			out = append(out, sess)
+		}
+	}
+	return out
+}
+
+// shown : la session a servi, ou vient d'être ouverte.
+func (sess *Session) shown(now time.Time) bool {
+	return sess.used || now.Sub(sess.Opened) < UnusedAfter
+}
 
 // Apply prend en compte un événement et dit si l'ensemble des sessions a changé
 // (arrivée, départ ou nouvelle activité).
@@ -180,6 +212,11 @@ func (s *Store) Apply(ev Event, now time.Time) bool {
 	sess, created := s.find(ev.Session), false
 	if sess == nil {
 		sess, created = s.add(ev.Session, now), true
+	}
+	// seul un lancement n'est pas un usage : /resume, /clear (une commande tapée) et la
+	// reprise après un compactage, si, comme tout autre événement
+	if ev.Name != "SessionStart" || relayOf(ev.Source) != "" || ev.Source == "compact" {
+		sess.used = true
 	}
 	if ev.Agent != "" {
 		// Événement d'un sous-agent : il porte le session_id du parent mais ne doit
@@ -479,6 +516,9 @@ func (s *Store) NextCheck(now time.Time) time.Time {
 	}
 	for _, sess := range s.sessions {
 		soon(sess.Last.Add(ExpireAfter))
+		if !s.KeepUnused && !sess.used && sess.shown(now) { // elle disparaîtra si personne ne s'en sert
+			soon(sess.Opened.Add(UnusedAfter))
+		}
 		if !sess.resuming.IsZero() {
 			soon(sess.resuming.Add(ResumeGrace))
 		}

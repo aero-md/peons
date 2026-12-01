@@ -259,6 +259,74 @@ func TestPruneDeadAndExpired(t *testing.T) {
 	}
 }
 
+// Une session lancée puis jamais sollicitée (le « spare » du daemon, le terminal qui a
+// lancé un job en arrière-plan) perd son bonhomme après UnusedAfter ; il revient au
+// premier prompt. Le processus reste vivant : Prune la garde.
+func TestUnusedSessionHidden(t *testing.T) {
+	var s Store
+	// sans PID : la vérification des processus réveillerait plus tôt que la disparition
+	s.Apply(Event{Session: "spare", Name: "SessionStart", Source: "startup"}, at(0))
+	s.Apply(Event{Session: "used", Name: "SessionStart", Source: "startup"}, at(0))
+	s.Apply(Event{Session: "used", Name: "UserPromptSubmit"}, at(time.Minute))
+	ids := func(ss []*Session) (out []string) {
+		for _, sess := range ss {
+			out = append(out, sess.ID)
+		}
+		return out
+	}
+	if got := ids(s.Visible(at(UnusedAfter - time.Millisecond))); !slices.Equal(got, []string{"spare", "used"}) {
+		t.Fatalf("avant UnusedAfter, tout le monde est là : %v", got)
+	}
+	if next := s.NextCheck(at(time.Minute)); !next.Equal(at(UnusedAfter)) {
+		t.Errorf("réveil à %v, attendu %v (la disparition du spare)", next, at(UnusedAfter))
+	}
+	if got := ids(s.Visible(at(UnusedAfter))); !slices.Equal(got, []string{"used"}) {
+		t.Fatalf("après UnusedAfter, seule la session qui a servi reste : %v", got)
+	}
+	if s.Prune(at(UnusedAfter), func(uint32, int64) bool { return true }); len(s.Sessions()) != 2 {
+		t.Fatal("cachée n'est pas oubliée : la session reste suivie")
+	}
+	// le spare reçoit enfin son job : il revient, à sa place
+	s.Apply(Event{Session: "spare", Name: "UserPromptSubmit"}, at(10*time.Minute))
+	if got := ids(s.Visible(at(10 * time.Minute))); !slices.Equal(got, []string{"spare", "used"}) {
+		t.Fatalf("après son premier prompt, le spare revient : %v", got)
+	}
+
+	// la démo garde tout le monde, et n'a pas de disparition à guetter
+	demo := Store{KeepUnused: true}
+	demo.Apply(Event{Session: "démarrage", Name: "SessionStart"}, at(0))
+	if got := ids(demo.Visible(at(time.Hour))); !slices.Equal(got, []string{"démarrage"}) {
+		t.Fatalf("KeepUnused : la session sans prompt reste : %v", got)
+	}
+	if next := demo.NextCheck(at(0)); !next.Equal(at(ExpireAfter)) {
+		t.Errorf("KeepUnused : réveil à %v, attendu %v (l'expiration seule)", next, at(ExpireAfter))
+	}
+}
+
+// Seul un SessionStart de lancement n'est pas un usage.
+func TestSessionStartUse(t *testing.T) {
+	late := at(UnusedAfter + time.Minute)
+	for _, c := range []struct {
+		ev   Event
+		used bool
+	}{
+		{Event{Name: "SessionStart", Source: "startup"}, false},
+		{Event{Name: "SessionStart"}, false},
+		{Event{Name: "SessionStart", Source: "resume"}, true},
+		{Event{Name: "SessionStart", Source: "clear"}, true},
+		{Event{Name: "SessionStart", Source: "compact"}, true},
+		{Event{Name: "Stop"}, true},                     // l'app démarre en cours de session
+		{Event{Name: "PreToolUse", Agent: "ag1"}, true}, // idem, sur un événement de sous-agent
+	} {
+		var s Store
+		c.ev.Session = "a"
+		s.Apply(c.ev, at(0))
+		if got := len(s.Visible(late)) == 1; got != c.used {
+			t.Errorf("%s (source %q, agent %q) : visible après UnusedAfter = %v, attendu %v", c.ev.Name, c.ev.Source, c.ev.Agent, got, c.used)
+		}
+	}
+}
+
 func TestStoreIsBounded(t *testing.T) {
 	var s Store
 	for i := 0; i < 10*MaxSessions; i++ {

@@ -308,6 +308,7 @@ func runApp() {
 		a.tray = a.newTray()
 	}
 	if opt.demo {
+		a.store.KeepUnused = true // « démarrage » et -pin n'ont jamais de prompt
 		a.seedDemo(time.Now())
 	}
 	a.resize(a.slots()) // « toujours afficher » : la fenêtre est là dès le départ
@@ -631,7 +632,7 @@ func (a *app) slots() int {
 // part (ou qui cède sa place à une plus récente) se désagrège d'abord, à sa place :
 // il ne la quitte, et les autres ne se resserrent, qu'une fois la désagrégation finie.
 func (a *app) sync(now time.Time) {
-	all := a.store.Sessions()
+	all := a.store.Visible(now)
 	all = all[max(0, len(all)-maxShown):]
 	a.handoff(all, now)
 	here := func(v *view) bool { return v.dying.IsZero() }

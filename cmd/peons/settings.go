@@ -695,13 +695,13 @@ func (s *settings) build(now time.Time) (height int) {
 	y = s.endPanel(panel, y)
 
 	// --- Sessions
-	all := a.store.Sessions()
+	all := a.store.Visible(now) // les mêmes que sur l'île
 	panel, y = s.beginPanel(y)
 	y = s.section(y, fmt.Sprintf("Sessions (%d)", len(all)))
 	if len(all) == 0 {
 		y += s.hint(y, "Aucune session Claude Code pour l'instant. Elle apparaît à son prochain événement (prompt, outil, réponse).", colMuted)
 	}
-	chosen := a.effective()
+	chosen := a.effective(all)
 	const maxRows = 8
 	rowH := s.p(22)
 	for i := len(all) - 1; i >= 0 && len(all)-1-i < maxRows; i-- { // la plus récente d'abord
@@ -838,10 +838,10 @@ func spanIndex(d time.Duration) int {
 	return best
 }
 
-// effective : la session choisie, sinon la plus récemment active.
-func (a *app) effective() *session.Session {
+// effective : parmi all, la session choisie, sinon la plus récemment active.
+func (a *app) effective(all []*session.Session) *session.Session {
 	var best *session.Session
-	for _, s := range a.store.Sessions() {
+	for _, s := range all {
 		if s.ID == a.selected {
 			return s
 		}

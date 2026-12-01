@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"peons/assets"
+	"peons/internal/avatar"
 	"peons/internal/mood"
 	"peons/internal/prefs"
 	"peons/internal/session"
@@ -84,6 +86,42 @@ func TestLeavingClawdTurnsToDust(t *testing.T) {
 	a.update(leave.Add(snap.Duration))
 	if len(a.views) != 2 || a.n != 2 || a.views[0].sess.ID != "a" || a.views[1].sess.ID != "c" {
 		t.Errorf("après la désagrégation : %d bonhommes, fenêtre pour %d", len(a.views), a.n)
+	}
+}
+
+// Une session lancée mais jamais sollicitée (le spare du daemon des sessions en
+// arrière-plan) se désagrège au bout de UnusedAfter, réveil compris ; à son premier
+// prompt, elle revient par le portail, après les autres.
+func TestUnusedClawdLeavesAndComesBack(t *testing.T) {
+	a := testApp(t, prefs.Prefs{HideIsland: true})
+	a.ov, a.rng, a.cfg = &fakeOverlay{}, rand.New(rand.NewSource(1)), mood.DefaultConfig
+	a.portalFX, _ = avatar.LoadImage(assets.FS, avatar.FXDir+"/portal.png")
+	t0 := time.Date(2026, 12, 1, 15, 40, 0, 0, time.UTC)
+	for _, id := range []string{"spare", "job"} {
+		a.store.Apply(session.Event{Session: id, Name: "SessionStart", Source: "startup", Cwd: "Dev"}, t0)
+	}
+	a.store.Apply(session.Event{Session: "job", Name: "UserPromptSubmit"}, t0.Add(time.Second))
+	a.update(t0)
+	if len(a.views) != 2 {
+		t.Fatalf("%d bonhommes au lancement, attendu 2", len(a.views))
+	}
+	if next := a.update(t0.Add(time.Minute)); next.After(t0.Add(session.UnusedAfter)) {
+		t.Errorf("prochain réveil à %v : trop tard pour faire partir le spare à %v", next, t0.Add(session.UnusedAfter))
+	}
+	gone := t0.Add(session.UnusedAfter)
+	a.update(gone)
+	if v := a.views[0]; v.sess.ID != "spare" || v.dying.IsZero() {
+		t.Fatalf("à UnusedAfter, le spare doit se désagréger (vue 0 : %s, mourant %v)", v.sess.ID, !v.dying.IsZero())
+	}
+	a.update(gone.Add(snap.Duration))
+	if len(a.views) != 1 || a.views[0].sess.ID != "job" {
+		t.Fatalf("après la désagrégation : %d bonhommes", len(a.views))
+	}
+	back := gone.Add(time.Minute)
+	a.store.Apply(session.Event{Session: "spare", Name: "UserPromptSubmit"}, back)
+	a.update(back)
+	if len(a.views) != 2 || a.views[1].sess.ID != "spare" || a.views[1].born.IsZero() {
+		t.Fatalf("au premier prompt, le spare doit revenir par le portail : %d bonhommes", len(a.views))
 	}
 }
 
