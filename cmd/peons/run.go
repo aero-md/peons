@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"math/bits"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -130,16 +131,17 @@ type view struct {
 }
 
 type app struct {
-	char     *avatar.Character
-	agentFX  map[session.AgentKind]*image.NRGBA // sprites des particules de sous-agents
-	portalFX *image.NRGBA                       // texture du portail d'apparition
-	gearFX   *gears.Animation                   // engrenages du /resume, chargés au premier usage (voir gearAnim)
-	cfg      mood.Config
-	ov       overlay          // la fenêtre transparente (superposée native)
-	terr     *terrain.Terrain // les morceaux de l'île
-	crowd    crowd            // l'écart entre les bonhommes et ce que chacun dessine
-	rng      *rand.Rand
-	picks    []int // variante de chaque section centrale : tirée une fois, pour que l'île ne change pas d'aspect quand elle grandit
+	char      *avatar.Character
+	agentFX   map[session.AgentKind]*image.NRGBA // sprites des particules de sous-agents
+	agentMore *image.NRGBA                       // flèche à la place de la dernière quand ils n'ont plus de place
+	portalFX  *image.NRGBA                       // texture du portail d'apparition
+	gearFX    *gears.Animation                   // engrenages du /resume, chargés au premier usage (voir gearAnim)
+	cfg       mood.Config
+	ov        overlay          // la fenêtre transparente (superposée native)
+	terr      *terrain.Terrain // les morceaux de l'île
+	crowd     crowd            // l'écart entre les bonhommes et ce que chacun dessine
+	rng       *rand.Rand
+	picks     []int // variante de chaque section centrale : tirée une fois, pour que l'île ne change pas d'aspect quand elle grandit
 
 	store    session.Store
 	views    []*view
@@ -183,6 +185,7 @@ const (
 	actOpenSettings  = 1 << iota // ouvrir les réglages
 	actToggleAlways              // basculer « toujours afficher »
 	actCloseSettings             // fermer les réglages
+	actVisitor                   // démo : faire venir un clawd par un portail
 )
 
 func runApp() {
@@ -201,7 +204,7 @@ func runApp() {
 	fs.StringVar(&opt.pin, "pin", "", "montre un seul bonhomme figé dans ce corps (normal, alert, sleeping, bench, mining, compacting), pour vérifier les sprites ; implique -demo")
 	fs.BoolVar(&opt.resume, "resume", false, "un seul bonhomme qui rejoue un /resume en boucle, pour voir les engrenages ; implique -demo")
 	fs.BoolVar(&opt.clear, "clear", false, "un seul bonhomme qui rejoue un /clear en boucle, pour voir l'explosion ; implique -demo")
-	fs.BoolVar(&opt.demo, "demo", false, "trois bonhommes de démonstration (clic gauche : travaille, clic droit : attend, clic du milieu : s'en va) ; n'écoute pas les hooks")
+	fs.BoolVar(&opt.demo, "demo", false, "quatre bonhommes de démonstration, avec des sous-agents (clic gauche : travaille, clic droit : attend, clic du milieu : s'en va ; menu de l'icône : faire venir un clawd) ; n'écoute pas les hooks")
 	fs.BoolVar(&opt.background, "background", false, "lancé par le hook : n'ouvre pas la fenêtre de réglages")
 	fs.Parse(os.Args[1:])
 	explicit := map[string]bool{}
@@ -211,7 +214,7 @@ func runApp() {
 	if err != nil {
 		fail(fmt.Errorf("chargement : %w", err))
 	}
-	agentFX, err := loadAgentFX()
+	agentFX, agentMore, err := loadAgentFX()
 	if err != nil {
 		fail(fmt.Errorf("chargement des particules d'agents : %w", err))
 	}
@@ -222,15 +225,16 @@ func runApp() {
 		fail(fmt.Errorf("chargement du terrain : %w", err))
 	}
 	a := &app{
-		terr:     terr,
-		crowd:    crowdOf(char),
-		rng:      rand.New(rand.NewSource(time.Now().UnixNano())),
-		char:     char,
-		agentFX:  agentFX,
-		portalFX: portalFX,
-		cfg:      mood.Config{HappyFor: opt.happy, NeutralFor: opt.neutral, SadFor: opt.sad, SleepFor: mood.DefaultConfig.SleepFor, BenchFor: mood.DefaultConfig.BenchFor},
-		events:   make(chan session.Event, 256),
-		start:    time.Now(),
+		terr:      terr,
+		crowd:     crowdOf(char),
+		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
+		char:      char,
+		agentFX:   agentFX,
+		agentMore: agentMore,
+		portalFX:  portalFX,
+		cfg:       mood.Config{HappyFor: opt.happy, NeutralFor: opt.neutral, SadFor: opt.sad, SleepFor: mood.DefaultConfig.SleepFor, BenchFor: mood.DefaultConfig.BenchFor},
+		events:    make(chan session.Event, 256),
+		start:     time.Now(),
 	}
 	a.prefs, _ = prefs.Load()
 	if m := a.prefs.HappyMin; m > 0 && !explicit["happy"] {
@@ -497,6 +501,9 @@ func (a *app) runActions() {
 	if act&actCloseSettings != 0 {
 		a.closeSettings()
 		debug.FreeOSMemory() // la fenêtre libérée, les déchets de son image aussi
+	}
+	if act&actVisitor != 0 && opt.demo {
+		a.demoVisitor()
 	}
 }
 
@@ -986,7 +993,8 @@ func (a *app) dismiss(x, y float32) {
 	}
 }
 
-// seedDemo remplit le Store de trois sessions qui montrent chacune un aspect.
+// seedDemo remplit le Store de quatre sessions qui montrent chacune un aspect, et
+// des sous-agents (demoAgents).
 func (a *app) seedDemo(now time.Time) {
 	if opt.pin != "" { // un seul bonhomme, dont l'aspect est imposé par update
 		a.store.Apply(session.Event{Session: "pin", Name: "SessionStart", Cwd: opt.pin, Transcript: demoJournal(55, "Épinglé : "+opt.pin)}, now)
@@ -1000,7 +1008,71 @@ func (a *app) seedDemo(now time.Time) {
 	a.store.Apply(session.Event{Session: "démarrage", Name: "SessionStart", Cwd: "démarrage", Transcript: demoJournal(35, "Refonte de la page d'accueil")}, now)
 	a.store.Apply(session.Event{Session: "fini", Name: "Stop", Cwd: "réponse finie", Transcript: demoJournal(70, "Correction du bug de pagination dans la liste")}, now)
 	a.store.Apply(session.Event{Session: "attend", Name: "PermissionRequest", Cwd: "attend", Tool: "Bash", Transcript: demoJournal(92, "Un titre de session volontairement très long pour montrer que le nom est coupé à cinquante caractères")}, now)
-	a.demoVisitor() // un visiteur qui arrive par un portail puis repart, en boucle
+	a.store.Apply(session.Event{Session: "équipe", Name: "UserPromptSubmit", Cwd: "sous-agents", Transcript: demoJournal(50, "Une équipe de sous-agents")}, now)
+	a.demoAgents(now)
+}
+
+const (
+	demoCrewMax  = 14                      // au plus fort, plus de sous-agents que de places : la flèche
+	demoCrewStep = 900 * time.Millisecond  // d'un sous-agent qui arrive (ou qui part) au suivant
+	demoCrewHold = 3000 * time.Millisecond // pause quand l'équipe est au complet
+)
+
+// demoAgents donne des sous-agents à la démo. « fini » en a trois qui l'attendent
+// (throttle), « attend » quatre (son panneau passe devant) ; ils ne partent jamais et
+// reçoivent un événement chaque minute pour ne pas être oubliés (AgentExpire).
+// « équipe », au travail, voit les siens arriver et repartir en boucle (demoCrew).
+func (a *app) demoAgents(now time.Time) {
+	var keep []session.Event
+	for _, s := range []struct {
+		sess string
+		n    int
+	}{{"fini", 3}, {"attend", 4}} {
+		for k := range s.n {
+			ev := session.Event{Session: s.sess, Name: "PreToolUse", Tool: "Read", Agent: fmt.Sprintf("%s-%d", s.sess, k), AgentType: "general-purpose"}
+			a.store.Apply(ev, now)
+			keep = append(keep, ev)
+		}
+	}
+	go func() {
+		for range time.Tick(time.Minute) {
+			for _, ev := range keep {
+				a.post(ev)
+			}
+		}
+	}()
+	a.demoCrew(0)
+}
+
+// demoCrew : un cycle de l'équipe. Le parent se (re)met au travail, puis un sous-agent
+// de plus toutes les demoCrewStep jusqu'à demoCrewMax ; une pause ; puis le plus ancien
+// finit, un par un ; une pause, et ça recommence. Un sur quatre rend tout de suite son
+// outil : muet, il devient une petite particule au bout d'AgentActive.
+func (a *app) demoCrew(cycle int) {
+	const parent = "équipe"
+	a.post(session.Event{Session: parent, Name: "UserPromptSubmit"}) // un clic l'a peut-être arrêté
+	id := func(k int) string { return fmt.Sprintf("%s-%d-%d", parent, cycle, k) }
+	var grow, shrink func(k int)
+	grow = func(k int) {
+		if k == demoCrewMax {
+			time.AfterFunc(demoCrewHold, func() { shrink(0) })
+			return
+		}
+		a.post(session.Event{Session: parent, Name: "PreToolUse", Tool: "Read", Agent: id(k), AgentType: "general-purpose"})
+		if k%4 == 3 {
+			a.post(session.Event{Session: parent, Name: "PostToolUse", Tool: "Read", Agent: id(k)})
+		}
+		time.AfterFunc(demoCrewStep, func() { grow(k + 1) })
+	}
+	shrink = func(k int) {
+		if k == demoCrewMax {
+			time.AfterFunc(demoCrewHold/2, func() { a.demoCrew(cycle + 1) })
+			return
+		}
+		a.post(session.Event{Session: parent, Name: "SubagentStop", Agent: id(k)})
+		time.AfterFunc(demoCrewStep, func() { shrink(k + 1) })
+	}
+	grow(0)
 }
 
 // demoRelay rejoue en boucle ce que fait Claude Code à un /resume (ou un /clear avec
@@ -1020,17 +1092,16 @@ func (a *app) demoRelay(n int) {
 	})
 }
 
-// demoVisitor fait, en boucle, arriver un clawd par un portail puis repartir en
-// poussière : de quoi voir les deux animations en démo.
+// demoVisitor fait arriver un clawd par un portail (entrée « Faire venir un clawd » du
+// menu de l'icône, en démo) ; un clic du milieu le renvoie en poussière, comme tout
+// bonhomme de la démo. Chaque visiteur est une session à part : on peut en faire venir
+// plusieurs.
 func (a *app) demoVisitor() {
-	time.AfterFunc(2*time.Second, func() {
-		a.post(session.Event{Session: "visiteur", Name: "SessionStart", Cwd: "portail", Transcript: demoJournal(20, "Débarqué d'un portail")})
-		time.AfterFunc(2500*time.Millisecond, func() {
-			a.post(session.Event{Session: "visiteur", Name: "SessionEnd"})
-			a.demoVisitor()
-		})
-	})
+	demoVisitors++
+	a.post(session.Event{Session: fmt.Sprintf("visiteur-%d", demoVisitors), Name: "SessionStart", Cwd: "portail", Transcript: demoJournal(20, "Débarqué d'un portail")})
 }
+
+var demoVisitors int // visiteurs venus depuis le lancement (fil de la boucle seulement)
 
 // demoJournal écrit un journal factice dont le dernier message remplit percent % d'une
 // fenêtre de 200 000 tokens, pour montrer la barre de contexte en démo. Le fichier est
@@ -1135,8 +1206,15 @@ func (a *app) layout(i int, v *view) []placed {
 	if err != nil {
 		panic(err)
 	}
-	// le corps et ses effets, puis les particules des sous-agents au-dessus de la tête
-	return append(append(a.place(i, ls), v.particles...), a.gearLayer(i, v)...)
+	// le corps et ses yeux, les particules des sous-agents au-dessus de la tête, puis les
+	// effets du corps : ce qui monte jusqu'aux particules (panneau d'attente, bulle,
+	// piston, roche qui retombe) passe devant elles. Le corps reste le premier calque
+	// (l'étiquette s'y ancre), les engrenages du /resume le dernier.
+	ps := a.place(i, ls)
+	k := len(ps) - len(a.char.Bodies[string(v.look.Body)].FX) // Layers : corps, yeux, puis un calque par effet
+	out := make([]placed, 0, len(ps)+len(v.particles)+1)
+	out = append(append(append(out, ps[:k]...), v.particles...), ps[k:]...)
+	return append(out, a.gearLayer(i, v)...)
 }
 
 // place positionne des calques dans l'emplacement i : l'image du corps (premier
@@ -1171,11 +1249,101 @@ const (
 	gearBase = 24
 
 	agentStep       = 10 // écart horizontal voulu d'une particule à la suivante (≥ 2 px entre sprites)
-	agentCell       = 7  // largeur de la plus grande particule ; les plus petites y sont centrées
+	agentCell       = 7  // largeur et hauteur de la plus grande particule ; les plus petites y sont centrées
 )
 
-// loadAgentFX charge les trois sprites des particules de sous-agents (idle, working, throttle).
-func loadAgentFX() (map[session.AgentKind]*image.NRGBA, error) {
+// agentRows : les rangées de particules au-dessus de la tête, de bas en haut : combien
+// chacune en porte et sa hauteur au-dessus de la première, en pixels d'art. À plusieurs
+// rangées, elles sont en quinconce : une rangée sur deux est décalée d'un demi-pas et
+// en porte une de moins, si bien que le tas n'est jamais plus large qu'une rangée
+// pleine, qui tient au-dessus de son propre clawd sans passer au-dessus des voisins.
+// Hauteurs : deux rangées voisines s'emboîtent sans se toucher à 4 px d'écart ; la
+// troisième, à l'aplomb de la première, en demande 9 pour que leurs pointes ne se
+// touchent pas quand l'une flotte et pas l'autre (la flèche agent_overflow, plus large
+// en bas, flotte au rythme de sa voisine : voir layoutAgents). Le tout tient dans les 44 px que la
+// fenêtre réserve au-dessus du sol (TestAgentStackFitsAboveTheHead).
+var agentRows = [...]struct{ cap, at int }{{4, 0}, {3, 4}, {4, 9}}
+
+// agentSpot : une place pour une particule : sa rangée (agentRows) et le décalage
+// horizontal de son centre par rapport au centre du corps, en pixels d'art.
+type agentSpot struct{ row, x int }
+
+// agentSpots : les places de n particules (arrangeAgents). Au-delà de ce que portent
+// les agentRows, n'en rend que ce nombre : layoutAgents met alors la flèche
+// agent_overflow à la dernière place. Le résultat est partagé : ne pas le modifier.
+func agentSpots(n int) []agentSpot { return agentLayouts[min(n, len(agentLayouts)-1)] }
+
+// agentLayouts[n] : les places de n particules, calculées une fois pour toutes.
+var agentLayouts = func() [][]agentSpot {
+	capacity := 0
+	for _, r := range agentRows {
+		capacity += r.cap
+	}
+	out := make([][]agentSpot, capacity+1)
+	for n := range out {
+		out[n] = arrangeAgents(n)
+	}
+	return out
+}()
+
+// arrangeAgents range n particules (au plus ce que portent les agentRows) sur le moins
+// de rangées possible, à parts égales : une rangée n'en porte jamais plus d'une de plus
+// qu'une autre. Chaque rangée est centrée, mais deux rangées voisines doivent rester en
+// quinconce : celle qui tomberait à l'aplomb de la rangée du dessous se décale d'un
+// demi-pas vers la gauche (layoutAgents recentre le tas). Entre les répartitions
+// égales, celle qui demande le moins de décalages (8 : 3 + 2 + 3 plutôt que 3 + 3 + 2),
+// puis la plus lourde en bas (5 : 3 + 2 plutôt que 2 + 3) ; jamais plus large qu'une
+// rangée pleine.
+func arrangeAgents(n int) []agentSpot {
+	if n <= 0 {
+		return nil
+	}
+	rows, room, widest := 0, 0, 0
+	for _, r := range agentRows {
+		widest = max(widest, r.cap)
+	}
+	for room < n && rows < len(agentRows) {
+		room += agentRows[rows].cap
+		rows++
+	}
+	var best []agentSpot
+	fewest := 0
+	// extra : les rangées qui en portent une de plus, un bit par rangée ; dans l'ordre
+	// croissant, les rangées du bas passent d'abord (à égalité, la première est gardée)
+	for extra := 0; extra < 1<<rows; extra++ {
+		if bits.OnesCount(uint(extra)) != n%rows {
+			continue
+		}
+		var spots []agentSpot
+		shifts, lo, hi, prev := 0, 0, 0, 0 // prev : la première place de la rangée du dessous
+		fits := true
+		for r := range rows {
+			m := n/rows + (extra>>r)&1
+			if m > agentRows[r].cap {
+				fits = false
+				break
+			}
+			first := -(m - 1) // en demi-pas : les m places centrées sont -(m-1), -(m-3)… m-1
+			if r > 0 && (first-prev)%2 == 0 {
+				first--
+				shifts++
+			}
+			lo, hi = min(lo, first), max(hi, first+2*(m-1))
+			for j := range m {
+				spots = append(spots, agentSpot{row: r, x: (first + 2*j) * agentStep / 2})
+			}
+			prev = first
+		}
+		if fits && hi-lo <= 2*(widest-1) && (best == nil || shifts < fewest) {
+			best, fewest = spots, shifts
+		}
+	}
+	return best
+}
+
+// loadAgentFX charge les trois sprites des particules de sous-agents (idle, working,
+// throttle) et la flèche qui signale ceux qui n'ont plus de place (overflow).
+func loadAgentFX() (map[session.AgentKind]*image.NRGBA, *image.NRGBA, error) {
 	files := map[session.AgentKind]string{
 		session.AgentIdle:     avatar.FXDir + "/agent_idle.png",
 		session.AgentWorking:  avatar.FXDir + "/agent_working.png",
@@ -1185,46 +1353,82 @@ func loadAgentFX() (map[session.AgentKind]*image.NRGBA, error) {
 	for kind, name := range files {
 		img, err := avatar.LoadImage(assets.FS, name)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out[kind] = img
 	}
-	return out, nil
+	more, err := avatar.LoadImage(assets.FS, avatar.FXDir+"/agent_overflow.png")
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, more, nil
 }
 
-// layoutAgents place les particules des sous-agents du bonhomme i, en une ligne
-// centrée au-dessus de sa tête : une par agent vivant, chacune flottant de ±1 px à
-// son propre rythme (tiré de son id, désynchronisé des autres et du corps). La ligne
-// se resserre pour tenir dans la fenêtre. Renvoie le prochain instant où une
-// particule change de hauteur (pour reprogrammer un rendu), ou zéro s'il n'y en a pas.
+// layoutAgents place les particules des sous-agents du bonhomme i au-dessus de sa
+// tête : une par agent vivant, du plus ancien au plus récent, de gauche à droite et
+// de bas en haut (agentSpots), chacune flottant de ±1 px à son propre rythme (tiré de
+// son id, désynchronisé des autres et du corps). Une seule rangée garde son aspect :
+// chaque particule à sa propre hauteur (agentHover). À plusieurs, elles se calent sur
+// leur rangée et le tas descend s'il le faut pour tenir dans la fenêtre. Trop d'agents :
+// la dernière place montre la flèche agent_overflow, qui flotte comme les autres.
+// Renvoie le prochain instant où une particule change de hauteur (pour reprogrammer
+// un rendu), ou zéro s'il n'y en a pas.
 func (a *app) layoutAgents(i int, v *view, states []session.AgentState, now time.Time) (nextFlip time.Time) {
 	v.particles = v.particles[:0]
-	if len(states) == 0 {
+	spots := agentSpots(len(states))
+	if len(spots) == 0 {
 		return time.Time{}
 	}
 	u := a.ui
 	wArt := a.W / u
 	center := a.slotsX0 + i*a.crowd.slot + spriteW/2 // centre horizontal du corps, en pixels d'art
-	step := agentStep
-	if n := len(states); n > 1 { // resserrer si la ligne ne tient pas dans la fenêtre
-		if avail := wArt - 2 - agentCell; avail < (n-1)*step {
-			step = max(1, avail/(n-1))
+	lo, hi := spots[0].x, spots[0].x
+	for _, s := range spots {
+		lo, hi = min(lo, s.x), max(hi, s.x)
+	}
+	w := hi - lo + agentCell
+	left := max(1, min(center-w/2, wArt-1-w)) // le tas centré sur le corps, sans déborder de la fenêtre
+	rows := spots[len(spots)-1].row + 1
+	base := agentBase
+	if rows > 1 { // le haut de la dernière rangée, flottement compris, reste dans la fenêtre
+		base = min(agentBase, a.ground/u-agentRows[rows-1].at-agentCell-1)
+	}
+	more := len(states) > len(spots)
+	// la flèche (dernière place, en haut à droite) flotte au rythme de l'étoile sur
+	// laquelle elle s'appuie, en bas à gauche : plus large en bas que les étoiles, elle
+	// la toucherait quand l'une monte et pas l'autre
+	arrow := ""
+	if more {
+		last := spots[len(spots)-1]
+		arrow = "overflow:" + v.sess.ID
+		for j, s := range spots {
+			if s.row == last.row-1 && s.x == last.x-agentStep/2 {
+				arrow = states[j].ID
+			}
 		}
 	}
-	rowW := (len(states)-1)*step + agentCell
-	start := max(1, min(center-rowW/2, wArt-1-rowW)) // ne pas déborder de la fenêtre
-	for k, s := range states {
-		img := a.agentFX[s.Kind]
+	for k, s := range spots {
+		img, id := a.agentMore, arrow
+		if !more || k < len(spots)-1 {
+			img, id = a.agentFX[states[k].Kind], states[k].ID
+		}
 		if img == nil {
 			continue
 		}
-		pw, ph := img.Bounds().Dx(), img.Bounds().Dy()
-		period, phase, stagger := agentHover(s.ID)
+		period, phase, stagger := agentHover(id)
 		if f := nextHoverFlip(now, period, phase); nextFlip.IsZero() || f.Before(nextFlip) {
 			nextFlip = f
 		}
-		x := start + k*step + (agentCell-pw)/2                        // sprite centré dans sa cellule
-		top := agentBase + stagger + hoverUp(now, period, phase) + ph // haut, en px d'art au-dessus du sol
+		bottom := base + agentRows[s.row].at // bas de sa cellule
+		if rows == 1 {
+			bottom += stagger
+		}
+		pw, ph := img.Bounds().Dx(), img.Bounds().Dy()
+		x := left + s.x - lo + (agentCell-pw)/2          // sprite centré dans sa cellule
+		top := bottom + hoverUp(now, period, phase) + ph // haut, en px d'art au-dessus du sol
+		if rows > 1 {
+			top += (agentCell - ph) / 2 // et à mi-hauteur : une petite n'approche pas plus ses voisines qu'une grande
+		}
 		v.particles = append(v.particles, placed{img: img, at: image.Pt(x*u, a.ground-top*u), transient: true})
 	}
 	return nextFlip

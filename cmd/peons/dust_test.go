@@ -155,7 +155,7 @@ func TestResumeHeirGone(t *testing.T) {
 func TestAgentParticlesAboveHead(t *testing.T) {
 	a := testApp(t, prefs.Prefs{HideIsland: true})
 	var err error
-	if a.agentFX, err = loadAgentFX(); err != nil {
+	if a.agentFX, a.agentMore, err = loadAgentFX(); err != nil {
 		t.Fatal(err)
 	}
 	a.ov, a.rng, a.cfg = &fakeOverlay{}, rand.New(rand.NewSource(1)), mood.DefaultConfig

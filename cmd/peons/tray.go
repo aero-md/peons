@@ -7,8 +7,8 @@ import (
 )
 
 // L'icône de la zone de notification et son menu : Réglages, Toujours afficher
-// (case cochée selon les préférences), Quitter. Le menu s'ouvre au clic, gauche
-// ou droit, sur l'icône.
+// (case cochée selon les préférences), en démo Faire venir un clawd, Quitter. Le
+// menu s'ouvre au clic, gauche ou droit, sur l'icône.
 
 const (
 	nimAdd    = 0
@@ -27,9 +27,10 @@ const (
 	tpmRightButton = 0x0002
 	tpmReturnCmd   = 0x0100
 
-	cmdOpen   = 1
-	cmdAlways = 2
-	cmdQuit   = 3
+	cmdOpen    = 1
+	cmdAlways  = 2
+	cmdQuit    = 3
+	cmdVisitor = 4
 )
 
 // notifyIconData : NOTIFYICONDATAW (version Vista et suivantes).
@@ -111,6 +112,9 @@ func (t *tray) showMenu() {
 	}
 	add(mfString, cmdOpen, "Réglages")
 	add(always, cmdAlways, "Toujours afficher")
+	if opt.demo {
+		add(mfString, cmdVisitor, "Faire venir un clawd")
+	}
 	add(mfString, cmdQuit, "Quitter")
 
 	var pt winPoint
@@ -124,6 +128,8 @@ func (t *tray) showMenu() {
 		pendingActions.Or(actOpenSettings)
 	case cmdAlways:
 		pendingActions.Or(actToggleAlways)
+	case cmdVisitor:
+		pendingActions.Or(actVisitor)
 	case cmdQuit:
 		quit.Store(true)
 	default:

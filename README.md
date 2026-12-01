@@ -74,6 +74,8 @@ Quand une session lance des sous-agents (l'outil Agent), une petite particule fl
 - **Blanche, petite** : il est vivant mais muet depuis plus de 10 s.
 - **Verte** : la session principale a fini son tour et attend ses sous-agents.
 
+Au-delà de 4, elles s'empilent en quinconce sur 3 rangées réparties à parts égales, sans déborder sur les voisins. Au-delà de 11, une flèche prend la dernière place.
+
 Un sous-agent sans nouvelles depuis 2 minutes est oublié (au cas où il n'aurait jamais dit au revoir).
 
 ## Au survol, les détails
