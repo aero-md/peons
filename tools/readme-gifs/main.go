@@ -30,6 +30,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"peons/assets"
@@ -55,6 +56,7 @@ const (
 	agentStep    = 10
 	agentCell    = 7
 	step         = 50 * time.Millisecond // pas d'échantillonnage : le pgcd des périodes du manifest
+	blinkStep    = 10 * time.Millisecond // pas des poses seules : un clignement (130 ms) tombe n'importe où, à 10 ms près (les délais d'un GIF)
 	dustStep     = 40 * time.Millisecond // cadence de la désagrégation et du portail dans l'app
 	topMargin    = 2                     // pixels d'art au-dessus de ce que dessine le personnage
 	bottomMargin = 3                     // pixels d'art sous l'île
@@ -106,6 +108,59 @@ func load() *world {
 	// (au-dessus de la tête) et les particules de sous-agents
 	w.topArt = max(-w.reach.Min.Y, w.bodyTop+2+w.portal.Bounds().Dy(), agentBase+agentStag+1+w.agents[session.AgentIdle].Bounds().Dy()) + topMargin
 	return w
+}
+
+// cycle : un tour complet d'un corps et de ses effets (ppcm de leurs boucles), lu
+// dans le manifest. Les effets qui figent le reste (la roche du minage, une minute
+// par tour) n'y entrent pas : miningClip s'en charge.
+func (wd *world) cycle(body string) time.Duration {
+	b := wd.char.Bodies[body]
+	c := time.Duration(1)
+	if len(b.Frames) > 1 {
+		c = lcm(c, b.Period*time.Duration(len(b.Frames)))
+	}
+	for _, name := range b.FX {
+		e := wd.char.FX[name]
+		if len(e.Frames) < 2 || slices.Contains(e.Hold, true) {
+			continue
+		}
+		var tour time.Duration
+		for _, d := range e.Times {
+			tour += d
+		}
+		c = lcm(c, tour)
+	}
+	if c == 1 {
+		panic(body + " : rien ne bouge, pas de boucle à faire")
+	}
+	return c
+}
+
+// loop : la durée du GIF d'une pose seule. Des tours entiers ; si les yeux clignent,
+// assez de tours pour contenir le premier clignement en entier, trop peu pour le
+// second (avatar.Blink : le k-ième tombe dans [k·Every+Every/2, (k+1)·Every)).
+func (wd *world) loop(body, emotion string) time.Duration {
+	c := wd.cycle(body)
+	bl := wd.char.Bodies[body].Blink
+	if bl == nil || (len(bl.Emotions) > 0 && !slices.Contains(bl.Emotions, emotion)) {
+		return c
+	}
+	n := roundUp(bl.Every+bl.Dur, c)
+	if n >= bl.Every+bl.Every/2 {
+		panic(fmt.Sprintf("%s/%s : une boucle de %v pourrait contenir deux clignements", body, emotion, n))
+	}
+	return n
+}
+
+// roundUp : le plus petit multiple de unit qui soit au moins d.
+func roundUp(d, unit time.Duration) time.Duration { return (d + unit - 1) / unit * unit }
+
+func lcm(a, b time.Duration) time.Duration {
+	x, y := a, b
+	for y != 0 {
+		x, y = y, x%y
+	}
+	return a / x * b
 }
 
 // geometry : disposition horizontale (geometry.go : islandGeometry), en pixels d'art.
@@ -167,9 +222,12 @@ func (c *canvas) slotX(i int) int { return c.g.slotsX0 + i*c.wd.slot }
 type actor func(c *canvas, dst *image.NRGBA, i int, t time.Duration)
 
 // layers pose les calques d'une pose dans dst : le corps pose ses pieds sur la ligne du sol (run.go : place).
+// Les yeux clignent comme dans run.go, avec une graine propre à l'emplacement.
 func (c *canvas) layers(dst *image.NRGBA, i int, body, emotion string, elapsed time.Duration) []avatar.Sprite {
 	ch := c.wd.char
-	ls, err := ch.Layers(body, ch.At(body, elapsed), emotion)
+	p := ch.At(body, elapsed)
+	p.Blink, _ = ch.Blinking(body, emotion, elapsed, blinkSeed(fmt.Sprint("readme-", i)))
+	ls, err := ch.Layers(body, p, emotion)
 	if err != nil {
 		panic(err)
 	}
@@ -223,7 +281,13 @@ func (c *canvas) drawAgents(dst *image.NRGBA, i int, agents []agent, t time.Dura
 	}
 }
 
-// agentHover, hoverUp : voir run.go.
+// agentHover, hoverUp, blinkSeed : voir run.go.
+func blinkSeed(id string) uint64 {
+	h := fnv.New64a()
+	h.Write([]byte(id))
+	return h.Sum64()
+}
+
 func agentHover(id string) (period time.Duration, phase float64, stagger int) {
 	h := fnv.New32a()
 	h.Write([]byte(id))
@@ -525,19 +589,23 @@ func main() {
 	fmt.Printf("île : %d sections ; écart entre bonhommes : %d px d'art ; fenêtre d'un bonhomme : %dx%d px d'art\n",
 		one.g.sections, wd.slot, one.w, one.h)
 
-	// durée d'un tour complet de chaque corps (ppcm des périodes des corps et des effets), pas de 50 ms
-	single := func(name string, scale int, total time.Duration, a actor) {
-		(&clip{name: name, scale: scale, c: one, stp: step, total: total, acts: []actor{a}}).encode(filepath.Join(*out, name+".gif"))
+	single := func(name string, stp, total time.Duration, a actor) {
+		(&clip{name: name, scale: 6, c: one, stp: stp, total: total, acts: []actor{a}}).encode(filepath.Join(*out, name+".gif"))
 	}
 	t0 := since(0)
-	single("normal", 6, 1200*time.Millisecond, pose("normal", "neutral", t0))
-	single("content", 6, 1200*time.Millisecond, pose("normal", "happy", t0))
-	single("triste", 6, 1200*time.Millisecond, pose("normal", "sad", t0))
-	single("endormi", 6, 7200*time.Millisecond, pose("sleeping", "sleeping", t0))
-	single("alert", 6, 700*time.Millisecond, pose("alert", "neutral", t0))
-	single("compacting", 6, 1000*time.Millisecond, pose("compacting", "neutral", t0))
-	single("bench", 6, 1000*time.Millisecond, pose("bench", "neutral", t0))
-	single("portail", 6, 900*time.Millisecond+1600*time.Millisecond, portalActor(0))
+	// une pose seule : des tours entiers du corps et de ses effets (clignement compris, voir loop)
+	look := func(name, body, emotion string) {
+		single(name, blinkStep, wd.loop(body, emotion), pose(body, emotion, t0))
+	}
+	look("normal", "normal", "neutral")
+	look("content", "normal", "happy")
+	look("triste", "normal", "sad")
+	look("endormi", "sleeping", "sleeping")
+	look("alert", "alert", "neutral")
+	look("compacting", "compacting", "neutral")
+	look("bench", "bench", "neutral")
+	// le portail, puis un tour de respiration avant de reboucler
+	single("portail", step, portalDur+wd.cycle("normal"), portalActor(0))
 
 	// mining : le minage, puis la roche qui se fend en temps accéléré, explose et retombe
 	miningClip(wd, one).encode(filepath.Join(*out, "mining.gif"))
@@ -547,15 +615,18 @@ func main() {
 		acts: []actor{snapActor("normal", "neutral", 1200*time.Millisecond, 7)}}).encode(filepath.Join(*out, "snap.gif"))
 
 	// deux clawd, avec leurs sous-agents : l'un travaille (deux agents au travail, un muet), l'autre a fini (deux l'attendent)
+	// (les particules flottent à des rythmes tirés au hasard : elles ne bouclent jamais juste)
 	two := wd.newCanvas(2)
-	(&clip{name: "sous-agents", scale: 6, c: two, stp: step, total: 7200 * time.Millisecond, acts: []actor{
+	(&clip{name: "sous-agents", scale: 6, c: two, stp: step, total: roundUp(6*time.Second, lcm(wd.cycle("mining"), wd.cycle("normal"))), acts: []actor{
 		pose("mining", "neutral", t0, agent{"a1", session.AgentWorking}, agent{"a2", session.AgentWorking}, agent{"a3", session.AgentIdle}),
 		pose("normal", "happy", since(300*time.Millisecond), agent{"a4", session.AgentThrottle}, agent{"a5", session.AgentThrottle}),
 	}}).encode(filepath.Join(*out, "sous-agents.gif"))
 
-	// la scène : cinq bonhommes, cinq états, une même île
+	// la scène : cinq bonhommes, cinq états, une même île. Le ppcm de leurs cycles fait
+	// des minutes : la boucle suit le dormeur (corps et bulle, 7,2 s) et le mineur ; le
+	// panneau, le piston et le content ratent d'une frame au raccord.
 	five := wd.newCanvas(5)
-	(&clip{name: "scene", scale: 4, c: five, stp: step, total: 10800 * time.Millisecond, acts: []actor{
+	(&clip{name: "scene", scale: 4, c: five, stp: step, total: lcm(wd.cycle("sleeping"), wd.cycle("mining")), acts: []actor{
 		pose("mining", "neutral", t0, agent{"s1", session.AgentWorking}, agent{"s2", session.AgentWorking}),
 		pose("alert", "neutral", since(150*time.Millisecond)),
 		pose("compacting", "neutral", since(250*time.Millisecond)),
