@@ -2,15 +2,16 @@
 
 **Un petit bonhomme par session Claude Code, sur une île d'herbe qui flotte sur ton bureau.**
 
-Tu lances trois, quatre, sept sessions Claude Code. Laquelle travaille ? Laquelle t'attend depuis dix minutes sans oser le dire ? Laquelle s'est endormie ? Laquelle est presque à court de contexte ?
+Tu lances trois, quatre, sept sessions Claude Code. Tu peux voir d'un coup d'oeil quel Claude travailles, attend ta réponse, lequel a des sous-agents qui tournent et lequel n'a pas bougé depuis vingt minutes.
 
-Plus besoin de faire le tour des terminaux. Un coup d'œil sur l'île et tu sais : chaque bonhomme (le « clawd ») mime ce que fait **son** agent, en direct.
+Plus besoin de faire le tour des terminaux. Un coup d'œil sur l'île et tu sais : chaque bonhomme mime ce que fait **son** agent, en direct.
 
 <p align="center">
   <img src="docs/img/scene.gif" alt="Cinq bonhommes sur la même île : un mineur, un qui brandit un panneau « ! », un écrasé par un piston, un content, un endormi" width="100%">
 </p>
 
-De gauche à droite : il creuse, il attend ta réponse, il compacte, il est content, il dort. Pas de fenêtre à ouvrir, pas de terminal à fouiller : l'île reste au-dessus des autres fenêtres, transparente, et tu peux la glisser où tu veux.
+De gauche à droite : en train de travailler, attend une réponse, compacte son contexte, attend que son sous-agent finisse sa tâche, inactif depuis X temps. 
+Pas de fenêtre à ouvrir, les Clawd restent au-dessus des autres fenêtres, en transparence, et tu peux les glisser là où tu veux.
 
 ## Installation
 
@@ -26,39 +27,45 @@ Mises à jour : `/peons:update` pour l'exe, `claude plugin update peons@peons` p
 
 ## Ce que chaque état veut dire
 
-### Claude s'active
+### Actif 
 
 <table>
 <tr>
 <td align="center" width="33%"><img src="docs/img/mining.gif" alt="Le clawd creuse une roche" width="200"><br><b>Il creuse</b><br>Claude travaille. La roche se fend peu à peu (ici en accéléré), explose au bout d'une minute, puis une neuve tombe du ciel.</td>
-<td align="center" width="33%"><img src="docs/img/alert.gif" alt="Le clawd brandit un panneau « ! »" width="200"><br><b>Panneau « ! »</b><br>Claude te demande une permission et attend ta réponse. C'est le seul qui a vraiment besoin de toi.</td>
-<td align="center" width="33%"><img src="docs/img/compacting.gif" alt="Un piston écrase le clawd" width="200"><br><b>Écrasé par un piston</b><br>Claude compacte son contexte. Ça pèse, il le montre.</td>
+<td align="center" width="33%"><img src="docs/img/alert.gif" alt="Le clawd brandit un panneau « ! »" width="200"><br><b>Panneau « ! »</b><br>Claude attend une réponse ou une permission. C'est le seul qui a vraiment besoin de toi.</td>
+<td align="center" width="33%"><img src="docs/img/compacting.gif" alt="Un piston écrase le clawd" width="200"><br><b>Écrasé par un piston</b><br>Claude compacte son contexte.</td>
 </tr>
 </table>
 
-### Claude a fini, et tu le laisses seul
+### Inactif
 
-Le temps passe, l'humeur change. Tout se règle dans les réglages ; par défaut :
+Le temps passe, l'humeur change. Le temps entre chaque humeur peut être configuré dans les réglages.
 
 <table>
 <tr>
-<td align="center" width="33%"><img src="docs/img/content.gif" alt="Le clawd content, yeux fermés en sourire" width="200"><br><b>Content</b><br>Claude vient de finir une réponse. Ça dure 2 min.</td>
-<td align="center" width="33%"><img src="docs/img/normal.gif" alt="Le clawd neutre" width="200"><br><b>Neutre</b><br>Rien à signaler (c'est aussi son état au démarrage). 5 min.</td>
-<td align="center" width="33%"><img src="docs/img/triste.gif" alt="Le clawd triste" width="200"><br><b>Triste</b><br>Tu l'as oublié. Il boude 10 min, puis il s'endort.</td>
+<td align="center" width="33%"><img src="docs/img/content.gif" alt="Le clawd content, yeux fermés en sourire" width="200"><br><b>Content</b><br>Claude vient de finir une réponse.</td>
+<td align="center" width="33%"><img src="docs/img/normal.gif" alt="Le clawd neutre" width="200"><br><b>Neutre</b><br>Rien à signaler (c'est aussi son état au démarrage).</td>
+<td align="center" width="33%"><img src="docs/img/triste.gif" alt="Le clawd triste" width="200"><br><b>Triste</b><br>Il n'a rien à faire.</td>
 </tr>
 <tr>
 <td align="center" width="33%"><img src="docs/img/endormi.gif" alt="Le clawd dort, bulles de Z" width="200"><br><b>Endormi</b><br>Il dort jusqu'à ce que tu lui reparles.</td>
-<td align="center" width="33%"><img src="docs/img/bench.gif" alt="Le clawd fait de la fonte sur un banc" width="200"><br><b>Au banc</b><br>Endormi depuis longtemps, il se réveille 20 s toutes les 15 min pour soulever de la fonte. Puis il se rendort.</td>
+<td align="center" width="33%"><img src="docs/img/bench.gif" alt="Le clawd fait de la fonte sur un banc" width="200"><br><b>Au banc</b><br>Endormi depuis longtemps, il se réveille 20 s toutes les 15 min pour faire du développé couché. Puis il se rendort.</td>
 <td></td>
 </tr>
 </table>
 
-### Il arrive, il part
+
+
+### Animations de changement d'état
 
 <table>
 <tr>
-<td align="center" width="50%"><img src="docs/img/portail.gif" alt="Un clawd tombe d'un portail bleu" width="240"><br><b>Nouvelle session</b><br>Un portail s'ouvre, le clawd en tombe. Bienvenue.</td>
+<td align="center" width="50%"><img src="docs/img/portail.gif" alt="Un clawd tombe d'un portail bleu" width="240"><br><b>Nouvelle session</b><br>Un portail s'ouvre, le clawd en tombe.</td>
 <td align="center" width="50%"><img src="docs/img/snap.gif" alt="Le clawd se désagrège en poussière" width="240"><br><b>Session terminée</b><br>Il se désagrège en poussière, façon Thanos, et les autres se resserrent. Même chose si tu fermes le terminal.</td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/img/resume.gif" alt="Deux engrenages tournent au-dessus de la tête du clawd" width="240"><br><b><code>/resume</code></b><br>Deux engrenages tournent au-dessus de sa tête. Il se rappelle...</td>
+<td align="center" width="50%"><img src="docs/img/clear.gif" alt="Le clawd explose en pixels puis se reconstitue" width="240"><br><b><code>/clear</code></b><br>Il explose en pixels et se reconstitue. Le même Clawd, mais différent.</td>
 </tr>
 </table>
 
@@ -111,6 +118,6 @@ claude plugin install peons@peons
 
 ## D'où ça vient
 
-Peons est **inspiré de [Notchi](https://github.com/sk-ruban/notchi)**, l'app macOS de sk-ruban où une petite mascotte vit dans l'encoche du Mac et réagit à Claude Code. L'idée de départ, c'est la sienne ; ici, un bonhomme par session, sur une île, dans une fenêtre transparente.
+Peons est **inspiré de [Notchi](https://github.com/sk-ruban/notchi)**, l'app macOS de sk-ruban où une petite mascotte vit dans l'encoche du Mac et réagit à Claude Code.
 
 Licences, attributions et origine des images et de la police : voir [`LICENSE`](LICENSE) et [`UPSTREAM.md`](UPSTREAM.md).
