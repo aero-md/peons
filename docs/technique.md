@@ -24,6 +24,7 @@ Un clawd par session Claude Code, dans une fenêtre transparente posée sur une 
 |---|---|
 | `peons` / `peons run` | lance l'application et ouvre les réglages |
 | `peons hook` | appelé par Claude Code, jamais à la main : JSON de l'événement sur stdin (8 Mo au plus), rien sur stdout, code de sortie toujours 0 |
+| `peons mcp` | serveur MCP du plugin (`plugin/.mcp.json`), lancé par Claude Code dans chaque session : les outils du chef d'équipe (`team_create`, `team_status`, `team_recruit`), en JSON-RPC sur stdin/stdout |
 
 Options de `run` (les durées de cycle et `-ui` priment sur les réglages, pour ce lancement seulement) :
 
@@ -33,14 +34,15 @@ Options de `run` (les durées de cycle et `-ui` priment sur les réglages, pour 
 | `-happy`, `-neutral`, `-sad` | durées du cycle (défauts 2 min, 5 min, 10 min) |
 | `-background` | sans fenêtre de réglages (c'est ainsi que le hook lance l'application) |
 | `-demo` | quatre bonhommes de démonstration (clic gauche : travaille, clic droit : attend, clic du milieu : s'en va), sans écouter les hooks. Sous-agents : 3 attendus par « réponse finie », 4 autour du panneau d'« attend », et « sous-agents », au travail, en voit arriver un toutes les 0,9 s jusqu'à 14 (flèche comprise) puis repartir, en boucle. Aucun clawd n'arrive tout seul : l'entrée « Faire venir un clawd » du menu de l'icône (démo seulement) en fait venir un par un portail, le clic du milieu le renvoie en poussière ; `-work` : durée du « travail » après un clic gauche (défaut 3 s) |
-| `-pin <corps>` | un seul bonhomme figé dans `normal`, `alert`, `sleeping`, `bench`, `mining` ou `compacting`, pour vérifier un sprite ; implique `-demo` |
+| `-pin <corps>` | un seul bonhomme figé dans `normal`, `alert`, `sleeping`, `bench`, `mining` ou `compacting`, pour vérifier un sprite ; implique `-demo`. Avec `-team <couleur>` (`bois`, `cuivre`, `fer`, `or`, `netherite`, `diamant`), il est d'une équipe ; avec `-chief` en plus, il en est le chef |
+| `-teams` | démo des équipes : deux équipes (couleurs tirées selon les vraies règles) et un clawd hors équipe, dont les sessions arrivent mêlées ; implique `-demo` |
 | `-dx N` | décale la fenêtre de N pixels (négatif : vers la gauche), pour montrer plusieurs copies `-pin` côte à côte |
 | `-tray=false` | sans icône de zone de notification |
 | `-secs N` | quitte après N secondes |
 | `-trace` | affiche chaque changement d'aspect (garde la console) |
 | `-stats 10s` | journalise l'état du tas Go à cette cadence |
 
-Fichiers de l'utilisateur : `prefs.json` dans le dossier de configuration (`%AppData%\peons`), `peons.log` (tronqué au-delà de 64 Ko) et la socket dans le dossier de cache (`%LocalAppData%\peons`). Pour tester sans les écraser, lancer avec `APPDATA`, `LOCALAPPDATA` et `CLAUDE_CONFIG_DIR` pointant vers un dossier temporaire.
+Fichiers de l'utilisateur : `prefs.json` et `teams.json` (les équipes, reprises au lancement) dans le dossier de configuration (`%AppData%\peons`), `peons.log` (tronqué au-delà de 64 Ko) et la socket dans le dossier de cache (`%LocalAppData%\peons`). Pour tester sans les écraser, lancer avec `APPDATA`, `LOCALAPPDATA` et `CLAUDE_CONFIG_DIR` pointant vers un dossier temporaire.
 
 ## Interactions
 
@@ -124,11 +126,13 @@ réponse finie ─ content ─ (2 min) ─ neutre ─┴─ (5 min) ─ triste �
 ## Architecture
 
 ```
-cmd/peons             commandes run / hook ; Win32 (win32_windows.go), boucle de messages, overlay, réglages, tray, étiquette
+cmd/peons             commandes run / hook / mcp ; Win32 (win32_windows.go), boucle de messages, overlay, réglages, tray, étiquette ; équipes côté application (teams.go) et serveur MCP (mcp.go)
 internal/session      Store des sessions : événements des hooks → mood.Snapshot, sous-agents, contexte, titre
 internal/mood         Snapshot + temps → aspect (corps, émotion) ; fonction pure
 internal/avatar       manifest du personnage : corps, yeux, fx, squash ; horloge propre à chaque animation ; Spacing / Reach
-internal/ipc          socket Unix (Windows 10+, Linux, macOS) entre hook et application
+internal/ipc          socket Unix (Windows 10+, Linux, macOS) : événements du hook, requêtes du serveur MCP (réponse sur la même connexion)
+internal/team         équipes : chef et ouvriers, règles de couleur, bloc sur l'île (Order), sauvegarde (State/Restore) ; fonction pure
+internal/equip        équipement d'équipe : pioches et casques recolorés par équipe, pioche debout, main figée (Dress), écart en équipe (Spacing)
 internal/claudecfg    détection d'anciens hooks dans settings.json (lecture seule)
 internal/proc         retrouve le processus Claude Code et vérifie qu'il vit (par OS)
 internal/transcript   contexte et titre, lus dans le journal JSONL d'une session
@@ -154,11 +158,12 @@ tools/soak            test de charge contre les fuites mémoire
 - **Windows uniquement, Win32 direct** : aucune bibliothèque d'interface tierce. Les appels passent par `golang.org/x/sys/windows` (sous-dépôt du projet Go) et les DLL système (`user32`, `gdi32`, `shell32`), CGO off.
 - **Overlay natif sous Windows** (`overlay_windows.go`) : fenêtre `WS_EX_LAYERED | TOPMOST | TOOLWINDOW | NOACTIVATE` dont l'image BGRA prémultipliée est composée en Go (sprites agrandis au plus proche) et présentée par `UpdateLayeredWindow`. L'alpha de chaque pixel décide aussi du clic : un pixel transparent laisse passer la souris. Ni GPU, ni région, ni composition DWM : pas de clignotement au changement de forme ni de teinte plaquée au changement de focus ; environ 20 Mo de mémoire privée. Les entrées souris passent par la procédure de fenêtre (`CS_DBLCLKS`, `SetCapture`). Le fil principal est verrouillé (`LockOSThread`) : toutes les fenêtres et la pompe de messages restent sur lui.
 - **Boucle de messages** : elle dort (`MsgWaitForMultipleObjectsEx`) jusqu'au prochain changement utile (frame d'animation, changement d'humeur, vérification de processus) ou jusqu'à un message. Les goroutines (IPC, minuteurs de démo) la réveillent par `wake()` : un `PostMessage` vers une fenêtre cachée (`peonsMain`), qui porte aussi l'icône de la zone de notification ; les réveils en rafale sont fusionnés. Les procédures de fenêtre ne font que noter ce qui est demandé (entrées de l'overlay, `pendingActions`) ; la boucle l'applique à son passage. Sans session, la fenêtre est cachée et le processus ne consomme rien. L'IPC n'écoute qu'une fois la fenêtre principale créée (`wake` n'a rien à réveiller avant). Le processus est sensible au DPI de chaque écran (`SetProcessDpiAwarenessContext`) : toutes les coordonnées sont des pixels physiques.
-- **IPC** : socket Unix par utilisateur, pas de port TCP. Entrée non fiable : 16 Ko, 2 s et 16 connexions simultanées au plus, champs validés. Le hook lance l'application détachée si personne n'écoute (`startDetached`), puis réessaie jusqu'à 3 s ; il n'en lance pas pour un `SessionEnd`.
+- **IPC** : socket Unix par utilisateur, pas de port TCP. Entrée non fiable : 16 Ko, 2 s et 16 connexions simultanées au plus, champs validés. Le hook lance l'application détachée si personne n'écoute (`startDetached`), puis réessaie jusqu'à 3 s ; il n'en lance pas pour un `SessionEnd`. Un message `{"req": …}` est une requête (`ipc.Ask`) : l'application, seule à toucher aux sessions, la traite dans sa boucle et répond sur la même connexion.
+- **Équipes** (`/peons:crew`) : le chef parle à l'application par son serveur MCP (`peons mcp`, lancé par Claude Code dans chaque session), qui se présente par le processus Claude Code dont il est l'enfant (`proc.FindClaude`) : c'est ainsi que l'application retrouve la session du chef. `team_recruit` ouvre l'ouvrier dans un onglet de Windows Terminal (`wt -w 0 new-tab`, à défaut `cmd /c start`) avec `powershell -EncodedCommand` : la tâche passe intacte, et `PEONS_TEAM` (« équipe:nom ») est posé dans le shell, un onglet ajouté à une fenêtre existante n'héritant pas de notre environnement. Le hook de l'ouvrier la transmet (`Event.Team`) et la session rejoint son équipe à son premier événement. Les équipes sont sauvées dans `teams.json` ; un membre retrouvé mais jamais revu est oublié après 2 h. L'exécutable étant graphique, aucun shell n'attendrait sa sortie : d'où un serveur MCP, dont Claude Code tient lui-même les tubes, plutôt qu'une commande à lancer par Bash.
 - **Ordre des événements** : chaque hook est un processus distinct, et selon le shell il peut ne pas être attendu (l'exécutable est graphique) ; le hook horodate donc chaque événement (`At`) et l'application ignore un événement plus ancien que le dernier appliqué pour la même session.
 - **Mémoire bornée** : sessions et bonhommes plafonnés, historique de 6 événements, textures créées une fois (images immuables), tas rendu au système 20 s après la dernière rafale (`debug.FreeOSMemory`). Mesures sous Windows : environ 20 Mo privés au repos, 0 % de CPU sans session ; `tools/soak` envoie des dizaines de milliers d'événements pour le vérifier ; le tas Go plafonne à environ 5 Mo et goroutines et handles restent stables.
 - **Pièges connus** : dans `main`, ne pas écrire `cmd, os.Args = os.Args[1], append(os.Args[:1], …)` (ordre d'évaluation indéfini)  ; en démo ou en test, lancer l'application avec un dossier temporaire **court** (`APPDATA`, `LOCALAPPDATA`, `XDG_RUNTIME_DIR`) : le chemin de la socket Unix ne peut pas dépasser 108 caractères. Le canevas des réglages est la mémoire de la section DIB (BGRA) lue comme du RGBA : les couleurs y sont écrites rouge et bleu échangés (`bgr`).
-- **Tests** : `go test ./...` couvre l'humeur, les sessions, l'IPC, `claudecfg`, l'avatar, l'île et la disposition. Pour tester le hook à la main, lancer `peons hook` avec `Start-Process -PassThru` + `WaitForExit()` (pas `-Wait`, qui attend aussi l'application lancée par le hook).
+- **Tests** : `go test ./...` couvre l'humeur, les sessions, l'IPC, `claudecfg`, l'avatar, l'île, la disposition, les équipes et le serveur MCP (de bout en bout par la vraie socket ; l'ouverture du terminal est remplacée). `PEONS_TEAMS_PNG=<dossier> go test ./cmd/peons -run TestRenderTeamsScene` rend hors écran la démo des équipes. Pour tester le hook à la main, lancer `peons hook` avec `Start-Process -PassThru` + `WaitForExit()` (pas `-Wait`, qui attend aussi l'application lancée par le hook).
 
 ## Clic sur un bonhomme
 

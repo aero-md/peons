@@ -35,8 +35,12 @@ import (
 
 	"peons/assets"
 	"peons/internal/avatar"
+	"peons/internal/burst"
+	"peons/internal/equip"
+	"peons/internal/gears"
 	"peons/internal/session"
 	"peons/internal/snap"
+	"peons/internal/team"
 	"peons/internal/terrain"
 )
 
@@ -55,6 +59,7 @@ const (
 	agentStag    = 3
 	agentStep    = 10
 	agentCell    = 7
+	gearBase     = 24 // bas des engrenages du /resume, au-dessus de la ligne des pieds
 	step         = 50 * time.Millisecond // pas d'échantillonnage : le pgcd des périodes du manifest
 	blinkStep    = 10 * time.Millisecond // pas des poses seules : un clignement (130 ms) tombe n'importe où, à 10 ms près (les délais d'un GIF)
 	dustStep     = 40 * time.Millisecond // cadence de la désagrégation et du portail dans l'app
@@ -71,9 +76,15 @@ type world struct {
 	char    *avatar.Character
 	terr    *terrain.Terrain
 	portal  *image.NRGBA
+	gears   *gears.Animation
 	agents  map[session.AgentKind]*image.NRGBA
 	slot    int             // avatar.Spacing : écart d'un corps au suivant
 	reach   image.Rectangle // avatar.Reach
+	// kit : l'équipement des équipes (pioche, casque) ; teamSlot, teamReach : l'écart et
+	// l'emprise quand des équipes sont là (geometry.go : teamCrowdOf)
+	kit       *equip.Set
+	teamSlot  int
+	teamReach image.Rectangle
 	epoch   time.Time       // « maintenant » pour le flottement des sous-agents
 	topArt  int             // pixels d'art au-dessus de la ligne des pieds
 	bodyTop int             // hauteur du corps neutre
@@ -93,6 +104,8 @@ func load() *world {
 	must(err)
 	w.portal, err = avatar.LoadImage(assets.FS, avatar.FXDir+"/portal.png")
 	must(err)
+	w.gears, err = gears.Load(assets.FS)
+	must(err)
 	w.agents = map[session.AgentKind]*image.NRGBA{}
 	for kind, name := range map[session.AgentKind]string{
 		session.AgentIdle: "agent_idle", session.AgentWorking: "agent_working", session.AgentThrottle: "agent_throttle",
@@ -101,12 +114,16 @@ func load() *world {
 		must(err)
 	}
 	w.slot, w.reach = w.char.Spacing(), w.char.Reach()
+	w.kit, err = equip.Load(assets.FS, w.char)
+	must(err)
+	w.teamSlot, w.teamReach = w.kit.Spacing(), w.char.ReachWith(w.kit.Extras())
 	ls, err := w.char.Layers("normal", w.char.At("normal", 0), "neutral")
 	must(err)
 	w.bodyTop = ls[0].Image.Bounds().Dy()
 	// de quoi contenir toutes les poses (bulle, piston, roche qui tombe…), le portail
-	// (au-dessus de la tête) et les particules de sous-agents
-	w.topArt = max(-w.reach.Min.Y, w.bodyTop+2+w.portal.Bounds().Dy(), agentBase+agentStag+1+w.agents[session.AgentIdle].Bounds().Dy()) + topMargin
+	// (au-dessus de la tête), les engrenages et les particules de sous-agents
+	w.topArt = max(-w.reach.Min.Y, -w.teamReach.Min.Y, w.bodyTop+2+w.portal.Bounds().Dy(), gearBase+w.gears.Size().Y,
+		agentBase+agentStag+1+w.agents[session.AgentIdle].Bounds().Dy()) + topMargin
 	return w
 }
 
@@ -168,14 +185,18 @@ type geometry struct {
 	sections, islandW, w, islandX, slotsX0 int
 }
 
-func (wd *world) geometry(n int) geometry {
+func (wd *world) geometry(n int) geometry { return wd.geometryWith(n, wd.slot, wd.reach) }
+
+// geometryWith : la disposition pour un écart et une emprise donnés (avec des équipes,
+// les bonhommes s'écartent un peu : voir newTeamCanvas).
+func (wd *world) geometryWith(n, slot int, reach image.Rectangle) geometry {
 	t := wd.terr
-	span := func(n int) int { return (n-1)*wd.slot + spriteW }
+	span := func(n int) int { return (n-1)*slot + spriteW }
 	g := geometry{sections: min(maxSections, t.SectionsFor(span(max(n, 1))+2*t.Guard))}
 	g.islandW = t.Width(g.sections)
 	first := (g.islandW - span(max(n, 1))) / 2
-	left := min(0, first+wd.reach.Min.X)
-	right := max(g.islandW, first+(max(n, 1)-1)*wd.slot+wd.reach.Max.X)
+	left := min(0, first+reach.Min.X)
+	right := max(g.islandW, first+(max(n, 1)-1)*slot+reach.Max.X)
 	g.w = right - left + 2*islandPad
 	g.islandX = islandPad - left
 	g.slotsX0 = g.islandX + first
@@ -190,10 +211,16 @@ type canvas struct {
 	ground   int // ligne des pieds
 	island   *image.NRGBA
 	numSlots int
+	slot     int // écart d'un corps au suivant
 }
 
-func (wd *world) newCanvas(n int) *canvas {
-	c := &canvas{wd: wd, g: wd.geometry(n), numSlots: n}
+func (wd *world) newCanvas(n int) *canvas { return wd.canvasWith(n, wd.slot, wd.reach) }
+
+// newTeamCanvas : une île où vivent des équipes (run.go : syncTeams prend l'écart teamCrowd).
+func (wd *world) newTeamCanvas(n int) *canvas { return wd.canvasWith(n, wd.teamSlot, wd.teamReach) }
+
+func (wd *world) canvasWith(n, slot int, reach image.Rectangle) *canvas {
+	c := &canvas{wd: wd, g: wd.geometryWith(n, slot, reach), numSlots: n, slot: slot}
 	c.ground = wd.topArt
 	c.w = c.g.w
 	c.h = c.ground + wd.terr.Height() - wd.terr.Feet + bottomMargin
@@ -216,7 +243,7 @@ func (c *canvas) base() *image.NRGBA {
 	return img
 }
 
-func (c *canvas) slotX(i int) int { return c.g.slotsX0 + i*c.wd.slot }
+func (c *canvas) slotX(i int) int { return c.g.slotsX0 + i*c.slot }
 
 // actor dessine le bonhomme de l'emplacement i à l'instant t de la scène.
 type actor func(c *canvas, dst *image.NRGBA, i int, t time.Duration)
@@ -254,6 +281,75 @@ func pose(body, emotion string, clock func(time.Duration) time.Duration, agents 
 
 func since(offset time.Duration) func(time.Duration) time.Duration {
 	return func(t time.Duration) time.Duration { return t + offset }
+}
+
+// crew : la place d'un bonhomme dans une équipe (/peons:crew) : sa couleur, chef ou ouvrier.
+type crew struct {
+	color team.Color
+	chief bool
+}
+
+// crewPose : pose, habillée de l'équipement de son équipe (run.go : dress).
+func crewPose(body, emotion string, clock func(time.Duration) time.Duration, cr crew, agents ...agent) actor {
+	return func(c *canvas, dst *image.NRGBA, i int, t time.Duration) {
+		c.dressedLayers(dst, i, body, emotion, clock(t), cr)
+		c.drawAgents(dst, i, agents, t)
+	}
+}
+
+// dressedLayers : layers, avec la pioche et le casque de l'équipe (equip.Set.Dress).
+func (c *canvas) dressedLayers(dst *image.NRGBA, i int, body, emotion string, elapsed time.Duration, cr crew) {
+	ch := c.wd.char
+	p := ch.At(body, elapsed)
+	p.Blink, _ = ch.Blinking(body, emotion, elapsed, blinkSeed(fmt.Sprint("readme-", i)))
+	ls, err := ch.Layers(body, p, emotion)
+	if err != nil {
+		panic(err)
+	}
+	ls, _ = c.wd.kit.Dress(body, p.Body, ls, cr.color, cr.chief)
+	x0, y0 := c.slotX(i), c.ground-ls[0].Image.Bounds().Dy()
+	for _, l := range ls {
+		draw.Draw(dst, l.Image.Bounds().Add(image.Pt(x0+l.At.X, y0+l.At.Y)), l.Image, image.Point{}, draw.Over)
+	}
+}
+
+// arrive : rien jusqu'à start, puis le portail et la chute d'un clawd neutre, comme
+// dans l'app (portalActor), puis then, dont l'horloge part de l'atterrissage.
+func arrive(start time.Duration, then actor) actor {
+	fall := portalActor(0)
+	return func(c *canvas, dst *image.NRGBA, i int, t time.Duration) {
+		switch {
+		case t < start:
+		case t < start+portalDur:
+			fall(c, dst, i, t-start)
+		default:
+			then(c, dst, i, t-start-portalDur)
+		}
+	}
+}
+
+// act : un acteur qui prend la main à l'instant from (voir seq).
+type act struct {
+	from time.Duration
+	a    actor
+}
+
+// seq enchaîne des actes : le dernier dont l'instant est passé dessine.
+func seq(acts ...act) actor {
+	return func(c *canvas, dst *image.NRGBA, i int, t time.Duration) {
+		k := 0
+		for j, a := range acts {
+			if t >= a.from {
+				k = j
+			}
+		}
+		acts[k].a(c, dst, i, t)
+	}
+}
+
+// after : l'horloge d'une animation qui démarre à from.
+func after(from time.Duration) func(time.Duration) time.Duration {
+	return func(t time.Duration) time.Duration { return t - from }
 }
 
 // drawAgents : une particule par sous-agent vivant, en ligne centrée au-dessus de la tête (run.go : layoutAgents).
@@ -400,23 +496,69 @@ func snapActor(body, emotion string, hold time.Duration, seed int64) actor {
 			return
 		}
 		if s == nil {
-			ch := c.wd.char
-			ls, err := ch.Layers(body, ch.At(body, hold), emotion)
-			if err != nil {
-				panic(err)
-			}
-			var r image.Rectangle
-			for _, l := range ls {
-				r = r.Union(l.Image.Bounds().Add(l.At))
-			}
-			img := image.NewNRGBA(r)
-			for _, l := range ls {
-				draw.Draw(img, l.Image.Bounds().Add(l.At), l.Image, image.Point{}, draw.Over)
-			}
-			s = snap.New(img, image.Pt(r.Min.X, r.Min.Y-ls[0].Image.Bounds().Dy()), rand.New(rand.NewSource(seed)))
+			img, at := c.wd.poseImage(body, emotion, hold)
+			s = snap.New(img, at, rand.New(rand.NewSource(seed)))
 		}
 		buf := image.NewNRGBA(dst.Rect)
 		s.Draw(buf, image.Pt(c.slotX(i), c.ground), t-hold)
+		draw.Draw(dst, dst.Rect, buf, image.Point{}, draw.Over)
+	}
+}
+
+// poseImage : la pose à l'instant elapsed, aplatie en une image, et sa position par
+// rapport au bord gauche du corps sur la ligne des pieds (run.go : poseImage).
+func (wd *world) poseImage(body, emotion string, elapsed time.Duration) (*image.NRGBA, image.Point) {
+	ls, err := wd.char.Layers(body, wd.char.At(body, elapsed), emotion)
+	if err != nil {
+		panic(err)
+	}
+	var r image.Rectangle
+	for _, l := range ls {
+		r = r.Union(l.Image.Bounds().Add(l.At))
+	}
+	img := image.NewNRGBA(r)
+	for _, l := range ls {
+		draw.Draw(img, l.Image.Bounds().Add(l.At), l.Image, image.Point{}, draw.Over)
+	}
+	return img, image.Pt(r.Min.X, r.Min.Y-ls[0].Image.Bounds().Dy())
+}
+
+// gearsActor : /resume. Le bonhomme reste en pose neutre et, à partir de start, deux
+// engrenages tournent au-dessus de sa tête (run.go : gearLayer).
+func gearsActor(start time.Duration) actor {
+	return func(c *canvas, dst *image.NRGBA, i int, t time.Duration) {
+		c.layers(dst, i, "normal", "neutral", t)
+		an := c.wd.gears
+		k, ok := an.Frame(t - start)
+		if !ok {
+			return
+		}
+		f := an.Frames[k]
+		s := f.Rect.Size()
+		center := c.slotX(i) + spriteW/2
+		at := image.Pt(center-s.X/2, c.ground-(gearBase+s.Y))
+		draw.Draw(dst, image.Rectangle{at, at.Add(s)}, f, f.Rect.Min, draw.Over)
+	}
+}
+
+// burstActor : /clear. La pose tourne jusqu'à hold, puis le bonhomme éclate en pixels
+// et se reconstitue (run.go : startBurst), puis reprend sa pose.
+func burstActor(body, emotion string, hold time.Duration, seed int64) actor {
+	var b *burst.Burst
+	return func(c *canvas, dst *image.NRGBA, i int, t time.Duration) {
+		if t < hold || t >= hold+burst.Duration {
+			c.layers(dst, i, body, emotion, t)
+			return
+		}
+		o := image.Pt(c.slotX(i), c.ground)
+		if b == nil {
+			img, at := c.wd.poseImage(body, emotion, hold)
+			// comme dans l'app : la fenêtre, à 1 px du bord, jusqu'à la ligne des pieds
+			limit := image.Rect(1-o.X, 1-o.Y, c.w-1-o.X, 0)
+			b = burst.New(img, at, limit, rand.New(rand.NewSource(seed)))
+		}
+		buf := image.NewNRGBA(dst.Rect)
+		b.Draw(buf, o, t-hold)
 		draw.Draw(dst, dst.Rect, buf, image.Point{}, draw.Over)
 	}
 }
@@ -614,6 +756,18 @@ func main() {
 	(&clip{name: "snap", scale: 6, c: one, stp: dustStep, total: 1200*time.Millisecond + snap.Duration + 900*time.Millisecond,
 		acts: []actor{snapActor("normal", "neutral", 1200*time.Millisecond, 7)}}).encode(filepath.Join(*out, "snap.gif"))
 
+	// /resume et /clear : sur une boucle de pose neutre (tours de respiration entiers,
+	// un clignement), l'animation part après un temps de pose et finit avant la fin
+	idle := wd.loop("normal", "neutral")
+	relay := func(name string, stp, lead, dur time.Duration, a actor) {
+		if lead+dur+300*time.Millisecond > idle {
+			panic(fmt.Sprintf("%s : %v d'animation ne tiennent pas dans une boucle de %v", name, lead+dur, idle))
+		}
+		single(name, stp, idle, a)
+	}
+	relay("resume", gears.Step, 600*time.Millisecond, gears.Duration, gearsActor(600*time.Millisecond))
+	relay("clear", dustStep, 1200*time.Millisecond, burst.Duration, burstActor("normal", "neutral", 1200*time.Millisecond, 7))
+
 	// deux clawd, avec leurs sous-agents : l'un travaille (deux agents au travail, un muet), l'autre a fini (deux l'attendent)
 	// (les particules flottent à des rythmes tirés au hasard : elles ne bouclent jamais juste)
 	two := wd.newCanvas(2)
@@ -633,6 +787,44 @@ func main() {
 		pose("normal", "happy", since(400*time.Millisecond), agent{"s3", session.AgentThrottle}),
 		pose("sleeping", "sleeping", since(1200*time.Millisecond)),
 	}}).encode(filepath.Join(*out, "scene.gif"))
+
+	// les équipes (/peons:crew), sur une île où les bonhommes s'écartent un peu (l'écart des
+	// équipes) : un clawd hors équipe, classique ; l'équipe or (le chef mine, casque de 3/4 ;
+	// un ouvrier au repos tient sa pioche, l'autre brandit le panneau) ; l'équipe fer (le chef
+	// dort, casque au sol ; un ouvrier mine, l'autre compacte). Même boucle que la scène.
+	or, orChef := crew{team.Or, false}, crew{team.Or, true}
+	fer, ferChef := crew{team.Fer, false}, crew{team.Fer, true}
+	(&clip{name: "equipes", scale: 4, c: wd.newTeamCanvas(7), stp: step, total: lcm(wd.cycle("sleeping"), wd.cycle("mining")), acts: []actor{
+		pose("normal", "happy", since(400*time.Millisecond)),
+		crewPose("mining", "neutral", t0, orChef),
+		crewPose("normal", "neutral", since(300*time.Millisecond), or),
+		crewPose("alert", "neutral", since(150*time.Millisecond), or),
+		crewPose("sleeping", "sleeping", since(1200*time.Millisecond), ferChef),
+		crewPose("mining", "neutral", since(150*time.Millisecond), fer),
+		crewPose("compacting", "neutral", since(250*time.Millisecond), fer),
+	}}).encode(filepath.Join(*out, "equipes.gif"))
+
+	// le recrutement : le chef travaille ; deux ouvriers tombent chacun d'un portail à sa
+	// droite, prennent leur pioche, puis se mettent au travail
+	worker := func(land, work time.Duration) actor {
+		return arrive(land, seq(
+			act{0, crewPose("normal", "neutral", t0, or)},
+			act{work, crewPose("mining", "neutral", after(work), or)},
+		))
+	}
+	(&clip{name: "recrutement", scale: 5, c: wd.newTeamCanvas(3), stp: step, total: 6600 * time.Millisecond, acts: []actor{
+		crewPose("mining", "neutral", t0, orChef),
+		worker(600*time.Millisecond, 2400*time.Millisecond),
+		worker(1800*time.Millisecond, 1600*time.Millisecond),
+	}}).encode(filepath.Join(*out, "recrutement.gif"))
+
+	// les six matériaux, un mineur chacun, dans l'ordre (le diamant, couleur de la pioche
+	// classique, n'est donné qu'en dernier)
+	var miners []actor
+	for k, col := range []team.Color{team.Bois, team.Cuivre, team.Fer, team.Or, team.Netherite, team.Diamant} {
+		miners = append(miners, crewPose("mining", "neutral", since(time.Duration(k%2)*300*time.Millisecond), crew{col, false}))
+	}
+	(&clip{name: "materiaux", scale: 4, c: wd.newTeamCanvas(6), stp: step, total: wd.cycle("mining"), acts: miners}).encode(filepath.Join(*out, "materiaux.gif"))
 }
 
 // miningClip : un cycle de la roche (une minute de minage, comprimée : 0,6 s par palier de fissure), puis l'explosion.
