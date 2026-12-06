@@ -98,6 +98,9 @@ type Event struct {
 	// « resume » ou « clear », la nouvelle session prend la suite de l'ancienne.
 	Source string `json:"source,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Team : l'équipe que Peons a donnée à cette session en l'ouvrant pour un chef
+	// (variable d'environnement PEONS_TEAM, que le hook hérite) ; vide hors équipe.
+	Team string `json:"team,omitempty"`
 }
 
 // ResumeGrace : après un SessionEnd « resume » ou « clear », l'ancienne session attend ce délai

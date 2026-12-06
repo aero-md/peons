@@ -43,3 +43,54 @@ func TestPluginHooks(t *testing.T) {
 		}
 	}
 }
+
+// plugin/.mcp.json lance « peons.exe mcp » (là où fetch.cmd l'installe), et le skill
+// /peons:crew autorise des outils qui existent sous le nom que leur donne Claude Code
+// (mcp__plugin_<plugin>_<serveur>__<outil>).
+func TestPluginMCP(t *testing.T) {
+	data, err := os.ReadFile("../../plugin/.mcp.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Servers map[string]struct {
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	srv, ok := file.Servers["peons"]
+	if !ok || srv.Command != "${LOCALAPPDATA}/peons/peons.exe" || !slices.Equal(srv.Args, []string{"mcp"}) {
+		t.Fatalf("serveur MCP : %+v", file.Servers)
+	}
+	skill, err := os.ReadFile("../../plugin/skills/crew/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "mcp__plugin_peons_peons__"
+	var allowed []string
+	for _, line := range strings.Split(string(skill), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "allowed-tools:"); ok {
+			allowed = strings.Fields(rest)
+		}
+	}
+	if len(allowed) == 0 {
+		t.Fatal("le skill chef n'autorise aucun outil")
+	}
+	for _, a := range allowed {
+		name, ok := strings.CutPrefix(a, prefix)
+		if !ok || !slices.ContainsFunc(mcpTools, func(t mcpTool) bool { return t.Name == name }) {
+			t.Errorf("allowed-tools : %q n'est pas un outil du serveur MCP de Peons", a)
+		}
+	}
+	if slices.Contains(allowed, prefix+"team_recruit") {
+		t.Error("recruter ouvre une session complète : l'utilisateur doit l'autoriser à chaque fois")
+	}
+	for _, tl := range mcpTools {
+		if !strings.Contains(string(skill), "`"+tl.Name+"`") {
+			t.Errorf("le skill chef ne parle pas de l'outil %s", tl.Name)
+		}
+	}
+}

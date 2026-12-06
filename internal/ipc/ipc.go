@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -71,6 +72,52 @@ func SendOpenSettings() error {
 	return Send(session.Event{Session: "control", Name: OpenSettings})
 }
 
+// Request est une question posée à l'application, qui répond sur la même connexion :
+// c'est ainsi que le serveur MCP d'un chef d'équipe (peons mcp) lui parle. Sur le fil,
+// {"req": {...}} ; un événement de hook, lui, est l'objet nu.
+type Request struct {
+	Op      string            `json:"op"`
+	PID     uint32            `json:"pid,omitempty"`     // processus Claude Code de l'appelant : sa session
+	Started int64             `json:"started,omitempty"` // date de création du processus, contre la réutilisation du PID
+	Args    map[string]string `json:"args,omitempty"`
+}
+
+// Reply : la réponse à une Request ; Err non vide si l'application refuse.
+type Reply struct {
+	Err  string          `json:"err,omitempty"`
+	Data json.RawMessage `json:"data,omitempty"`
+}
+
+const maxReply = 256 << 10 // l'état d'une équipe tient en quelques Ko
+
+// Ask pose une question à l'application et attend sa réponse (au plus connTime).
+func Ask(req Request) (Reply, error) {
+	var r Reply
+	path, err := Path()
+	if err != nil {
+		return r, err
+	}
+	body, err := json.Marshal(struct {
+		Req Request `json:"req"`
+	}{req})
+	if err != nil {
+		return r, err
+	}
+	conn, err := net.DialTimeout("unix", path, dialTime)
+	if err != nil {
+		return r, err
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(connTime))
+	if _, err := conn.Write(body); err != nil {
+		return r, err
+	}
+	if err := json.NewDecoder(io.LimitReader(conn, maxReply)).Decode(&r); err != nil {
+		return r, fmt.Errorf("pas de réponse de peons : %w", err)
+	}
+	return r, nil
+}
+
 // Running dit si une application écoute.
 func Running() bool {
 	path, err := Path()
@@ -97,7 +144,11 @@ type Server struct {
 // une goroutine du serveur (handle doit donc être sûr en concurrence). Il
 // rend ErrRunning si une autre instance écoute déjà ; une socket laissée par un
 // plantage est reprise.
-func Listen(handle func(session.Event)) (*Server, error) {
+func Listen(handle func(session.Event)) (*Server, error) { return ListenWith(handle, nil) }
+
+// ListenWith : Listen, et answer répond aux requêtes (Request), elle aussi depuis une
+// goroutine du serveur, en moins de connTime. nil : les requêtes sont ignorées.
+func ListenWith(handle func(session.Event), answer func(Request) Reply) (*Server, error) {
 	path, err := Path()
 	if err != nil {
 		return nil, err
@@ -128,7 +179,7 @@ func Listen(handle func(session.Event)) (*Server, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{ln: ln, lock: lk, cancel: cancel, done: make(chan struct{})}
-	go s.serve(ctx, handle)
+	go s.serve(ctx, handle, answer)
 	return s, nil
 }
 
@@ -140,7 +191,7 @@ func (s *Server) Close() {
 	s.lock.Close() // après la suppression de la socket, sinon on effacerait celle du suivant
 }
 
-func (s *Server) serve(ctx context.Context, handle func(session.Event)) {
+func (s *Server) serve(ctx context.Context, handle func(session.Event), answer func(Request) Reply) {
 	defer close(s.done)
 	slots := make(chan struct{}, maxConns)
 	for {
@@ -156,7 +207,7 @@ func (s *Server) serve(ctx context.Context, handle func(session.Event)) {
 		case slots <- struct{}{}:
 			go func() {
 				defer func() { <-slots }()
-				serveConn(conn, handle)
+				serveConn(conn, handle, answer)
 			}()
 		default:
 			conn.Close() // saturé : on abandonne cet événement plutôt que d'accumuler
@@ -167,22 +218,45 @@ func (s *Server) serve(ctx context.Context, handle func(session.Event)) {
 	}
 }
 
-func serveConn(conn net.Conn, handle func(session.Event)) {
+// serveConn lit un message : un événement (le hook écrit puis ferme), ou une requête,
+// à laquelle on répond sur la même connexion. Le premier objet JSON suffit : on
+// n'attend pas la fin de la connexion, que celui qui pose une question garde ouverte.
+func serveConn(conn net.Conn, handle func(session.Event), answer func(Request) Reply) {
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(connTime))
-	raw, err := io.ReadAll(io.LimitReader(conn, maxMessage+1))
-	if err != nil || len(raw) > maxMessage {
+	var m struct {
+		session.Event
+		Req *Request `json:"req"`
+	}
+	if json.NewDecoder(io.LimitReader(conn, maxMessage+1)).Decode(&m) != nil {
 		return
 	}
-	var ev session.Event
-	if json.Unmarshal(raw, &ev) != nil || !valid(ev) {
+	if m.Req != nil {
+		if answer != nil && validRequest(*m.Req) {
+			json.NewEncoder(conn).Encode(answer(*m.Req))
+		}
 		return
 	}
-	handle(ev)
+	if !valid(m.Event) {
+		return
+	}
+	handle(m.Event)
+}
+
+func validRequest(r Request) bool {
+	if r.Op == "" || len(r.Op) > 64 || len(r.Args) > 16 {
+		return false
+	}
+	for k, v := range r.Args {
+		if len(k) > 64 || len(v) > 8192 {
+			return false
+		}
+	}
+	return true
 }
 
 func valid(ev session.Event) bool {
 	return ev.Session != "" && len(ev.Session) <= 128 && ev.Name != "" && len(ev.Name) <= 64 &&
 		len(ev.Cwd) <= 4096 && len(ev.Tool) <= 128 && len(ev.Transcript) <= 4096 &&
-		len(ev.Agent) <= 128 && len(ev.AgentType) <= 128
+		len(ev.Agent) <= 128 && len(ev.AgentType) <= 128 && len(ev.Team) <= 64
 }

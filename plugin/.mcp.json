@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "peons": {
+      "command": "${LOCALAPPDATA}/peons/peons.exe",
+      "args": ["mcp"]
+    }
+  }
+}

@@ -17,6 +17,10 @@ var capturesProcess = map[string]bool{"SessionStart": true, "UserPromptSubmit": 
 // Le temps laissé à une application qu'on vient de lancer pour ouvrir sa socket.
 const startWait = 3 * time.Second
 
+// teamEnv : la variable d'environnement d'une session ouverte par Peons pour un chef
+// d'équipe ; elle porte l'identifiant de l'équipe.
+const teamEnv = "PEONS_TEAM"
+
 // runHook : Claude Code lance ce programme à chaque événement, le JSON de
 // l'événement sur stdin. Il n'écrit jamais sur stdout et sort toujours en 0
 // pour ne pas influencer les décisions de Claude Code.
@@ -40,6 +44,11 @@ func runHook() {
 		return
 	}
 	ev := session.Event{Session: in.Session, Name: in.Name, Cwd: in.Cwd, Tool: in.Tool, Transcript: in.Journal, Agent: in.AgentID, AgentType: in.AgentType, Source: in.Source, Reason: in.Reason, At: time.Now().UnixNano()}
+	// une session que Peons a ouverte pour un chef porte son équipe dans l'environnement,
+	// que Claude Code transmet à ses hooks
+	if t := os.Getenv(teamEnv); len(t) <= 64 {
+		ev.Team = t
+	}
 	// le processus Claude Code permet à l'app de voir un terminal fermé
 	// (aucun SessionEnd n'est envoyé dans ce cas), et de retrouver son terminal au clic.
 	// Trouver ce processus coûte une vingtaine de ms : on ne le fait qu'aux événements

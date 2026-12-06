@@ -23,6 +23,7 @@ import (
 	"peons/assets"
 	"peons/internal/avatar"
 	"peons/internal/burst"
+	"peons/internal/equip"
 	"peons/internal/gears"
 	"peons/internal/ipc"
 	"peons/internal/mood"
@@ -30,6 +31,7 @@ import (
 	"peons/internal/proc"
 	"peons/internal/session"
 	"peons/internal/snap"
+	"peons/internal/team"
 	"peons/internal/terrain"
 )
 
@@ -48,9 +50,12 @@ var opt struct {
 	// (double-clic), les réglages s'ouvrent.
 	background bool
 	pin        string
-	resume     bool // démo : rejoue un /resume en boucle
-	clear      bool // démo : rejoue un /clear en boucle
-	dx        int // décalage horizontal de la fenêtre, pour montrer plusieurs copies côte à côte
+	resume     bool   // démo : rejoue un /resume en boucle
+	clear      bool   // démo : rejoue un /clear en boucle
+	dx         int    // décalage horizontal de la fenêtre, pour montrer plusieurs copies côte à côte
+	teams      bool   // démo : deux équipes et un clawd hors équipe
+	team       string // -pin : le bonhomme est d'une équipe de cette couleur (or, fer…)
+	chief      bool   // -pin -team : il en est le chef (casque)
 }
 
 const (
@@ -143,6 +148,19 @@ type app struct {
 	rng       *rand.Rand
 	picks     []int // variante de chaque section centrale : tirée une fois, pour que l'île ne change pas d'aspect quand elle grandit
 
+	// teams : les équipes (chef + ouvriers) ; hors équipe, apparence classique. equip :
+	// leur équipement (pioche, casque). Tant qu'une équipe existe, les bonhommes prennent
+	// l'écart teamCrowd (la pioche tenue dépasse à gauche), sinon baseCrowd.
+	teams                *team.Registry
+	equip                *equip.Set
+	baseCrowd, teamCrowd crowd
+	teamSig              string            // dernier état des équipes dessiné et sauvé (voir syncTeams)
+	teamSeen             map[string]bool   // membres vus vivants depuis le lancement
+	teamsLoaded          time.Time         // reprise de la sauvegarde : les membres jamais revus ont teamGrace
+	teamsFile            string            // la sauvegarde des équipes ; vide : pas de sauvegarde (démo, tests)
+	queries              chan query        // requêtes IPC (serveur MCP d'un chef), traitées par la boucle
+	workerNames          map[string]string // session → nom d'ouvrier (PEONS_TEAM), pour le chef
+
 	store    session.Store
 	views    []*view
 	events   chan session.Event
@@ -205,6 +223,9 @@ func runApp() {
 	fs.BoolVar(&opt.resume, "resume", false, "un seul bonhomme qui rejoue un /resume en boucle, pour voir les engrenages ; implique -demo")
 	fs.BoolVar(&opt.clear, "clear", false, "un seul bonhomme qui rejoue un /clear en boucle, pour voir l'explosion ; implique -demo")
 	fs.BoolVar(&opt.demo, "demo", false, "quatre bonhommes de démonstration, avec des sous-agents (clic gauche : travaille, clic droit : attend, clic du milieu : s'en va ; menu de l'icône : faire venir un clawd) ; n'écoute pas les hooks")
+	fs.BoolVar(&opt.teams, "teams", false, "démo : deux équipes (un chef et ses ouvriers, au matériau de l'équipe) et un clawd hors équipe ; implique -demo")
+	fs.StringVar(&opt.team, "team", "", "avec -pin : le bonhomme est d'une équipe de cette couleur (bois, cuivre, fer, or, netherite, diamant)")
+	fs.BoolVar(&opt.chief, "chief", false, "avec -pin -team : il en est le chef (casque)")
 	fs.BoolVar(&opt.background, "background", false, "lancé par le hook : n'ouvre pas la fenêtre de réglages")
 	fs.Parse(os.Args[1:])
 	explicit := map[string]bool{}
@@ -224,9 +245,17 @@ func runApp() {
 	if err != nil {
 		fail(fmt.Errorf("chargement du terrain : %w", err))
 	}
+	kit, err := equip.Load(assets.FS, char)
+	if err != nil {
+		fail(fmt.Errorf("chargement de l'équipement d'équipe : %w", err))
+	}
 	a := &app{
 		terr:      terr,
 		crowd:     crowdOf(char),
+		baseCrowd: crowdOf(char),
+		teamCrowd: teamCrowdOf(char, kit),
+		teams:     team.New(nil),
+		equip:     kit,
 		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
 		char:      char,
 		agentFX:   agentFX,
@@ -234,6 +263,7 @@ func runApp() {
 		portalFX:  portalFX,
 		cfg:       mood.Config{HappyFor: opt.happy, NeutralFor: opt.neutral, SadFor: opt.sad, SleepFor: mood.DefaultConfig.SleepFor, BenchFor: mood.DefaultConfig.BenchFor},
 		events:    make(chan session.Event, 256),
+		queries:   make(chan query, 16),
 		start:     time.Now(),
 	}
 	a.prefs, _ = prefs.Load()
@@ -256,7 +286,7 @@ func runApp() {
 	}
 	a.tipSize = clampTipSize(tip)
 	guiErrors = !opt.trace
-	if opt.pin != "" || opt.resume || opt.clear {
+	if opt.pin != "" || opt.resume || opt.clear || opt.teams {
 		opt.demo = true
 	}
 	if !opt.demo && ipc.Running() {
@@ -291,8 +321,10 @@ func runApp() {
 	}
 
 	if !opt.demo {
+		a.teamsFile = teamsPath() // les équipes du lancement précédent
+		a.loadTeams(time.Now())
 		// après la fenêtre principale : un événement qui arrive tout de suite réveille la boucle
-		srv, err := ipc.Listen(a.post)
+		srv, err := ipc.ListenWith(a.post, a.answer)
 		if err != nil {
 			if err == ipc.ErrRunning { // deux lancements simultanés : le second s'efface
 				if !opt.background {
@@ -444,6 +476,7 @@ func (a *app) loop() {
 		if a.drain(now) {
 			trimAt = now.Add(trimAfter)
 		}
+		a.drainQueries(now)
 		if !trimAt.IsZero() && !now.Before(trimAt) {
 			// une rafale d'événements a gonflé le tas : on le rend au système
 			trimAt = time.Time{}
@@ -515,6 +548,7 @@ func (a *app) drain(now time.Time) (any bool) {
 		select {
 		case ev := <-a.events:
 			a.store.Apply(ev, now)
+			a.joinFromEvent(ev)
 			any = true
 		default:
 			return any
@@ -635,6 +669,7 @@ func (a *app) sync(now time.Time) {
 	all := a.store.Visible(now)
 	all = all[max(0, len(all)-maxShown):]
 	a.handoff(all, now)
+	defer a.syncTeams(now) // après les départs : leur désagrégation garde leur équipement
 	here := func(v *view) bool { return v.dying.IsZero() }
 	if len(all) == len(a.views) && !slices.ContainsFunc(a.views, func(v *view) bool { return !here(v) || !slices.Contains(all, v.sess) }) {
 		return
@@ -661,6 +696,9 @@ func (a *app) sync(now time.Time) {
 		// se désagréger pour prendre sa place, au lieu d'en ouvrir une autre
 		if i := slices.IndexFunc(views, func(v *view) bool { return !here(v) && v.heir == nil && v.sess.SameProcess(s) }); i >= 0 {
 			views[i].heir = s
+			if a.teams != nil { // l'héritier reprendra aussi sa place dans l'équipe
+				a.teams.Relay(views[i].sess.ID, s.ID)
+			}
 			continue
 		}
 		views = append(views, a.arrival(s, now))
@@ -672,6 +710,107 @@ func (a *app) sync(now time.Time) {
 	a.views = views
 	a.dirty = true
 	a.resize(a.slots())
+}
+
+// syncTeams tient l'île à jour des équipes : les sessions parties quittent la leur une
+// fois leur bonhomme désagrégé (une équipe vit jusqu'à son dernier membre ; entre-temps,
+// un héritier du même processus peut encore la reprendre), chaque équipe forme un bloc
+// (le chef puis ses ouvriers à sa droite), et tant qu'une équipe existe les bonhommes
+// s'écartent juste assez pour que l'équipement ne touche pas le voisin.
+func (a *app) syncTeams(now time.Time) {
+	if a.teams == nil {
+		return
+	}
+	if a.teamSeen == nil {
+		a.teamSeen = map[string]bool{}
+	}
+	alive := make(map[string]bool, len(a.store.Sessions())+len(a.views))
+	for _, s := range a.store.Sessions() {
+		alive[s.ID] = true
+	}
+	for _, v := range a.views { // y compris ceux qui se désagrègent
+		alive[v.sess.ID] = true
+	}
+	for _, t := range slices.Clone(a.teams.Teams()) {
+		for _, id := range append([]string{t.Chief}, t.Members...) {
+			switch {
+			case id == "":
+			case alive[id]:
+				a.teamSeen[id] = true
+			case a.teamSeen[id] || now.Sub(a.teamsLoaded) >= teamGrace:
+				// parti, ou restauré et jamais revu : sa session ne reviendra pas
+				a.teams.Leave(id)
+				delete(a.teamSeen, id)
+			}
+		}
+	}
+	if o := a.teamOrder(a.views); !slices.Equal(o, a.views) {
+		a.views = o
+		a.dirty = true
+	}
+	want := a.baseCrowd
+	if len(a.teams.Teams()) > 0 {
+		want = a.teamCrowd
+	}
+	if want != a.crowd && want.slot > 0 {
+		a.crowd = want
+		a.n = -1 // même nombre d'emplacements, autre écart : la fenêtre se refait
+		a.resize(a.slots())
+	}
+	if sig := teamsSig(a.teams); sig != a.teamSig {
+		a.teamSig = sig
+		a.dirty = true
+		a.saveTeams()
+	}
+}
+
+// teamOrder range les vues selon les équipes (team.Registry.Order) ; les autres gardent
+// leur ordre.
+func (a *app) teamOrder(views []*view) []*view {
+	if a.teams == nil || len(a.teams.Teams()) == 0 {
+		return views
+	}
+	ids := make([]string, len(views))
+	byID := make(map[string]*view, len(views))
+	for i, v := range views {
+		ids[i] = v.sess.ID
+		byID[v.sess.ID] = v
+	}
+	if len(byID) != len(views) { // deux vues pour une session : on ne touche à rien
+		return views
+	}
+	order := a.teams.Order(ids)
+	out := make([]*view, len(order))
+	for i, id := range order {
+		out[i] = byID[id]
+	}
+	return out
+}
+
+// teamsSig résume les équipes (membres, rôles, couleurs) : un changement se redessine.
+func teamsSig(r *team.Registry) string {
+	var b strings.Builder
+	for _, t := range r.Teams() {
+		fmt.Fprintf(&b, "%s:%d:%s:%s;", t.ID, t.Color, t.Chief, strings.Join(t.Members, ","))
+	}
+	return b.String()
+}
+
+// dress donne les calques de la pose du bonhomme, habillés s'il est d'une équipe, et
+// l'indice du premier effet (les particules des sous-agents s'intercalent là).
+func (a *app) dress(v *view) ([]avatar.Sprite, int, error) {
+	body := string(v.look.Body)
+	ls, err := a.char.Layers(body, v.pose, string(v.look.Emotion))
+	if err != nil {
+		return nil, 0, err
+	}
+	if a.teams != nil && a.equip != nil {
+		if t, role, ok := a.teams.Of(v.sess.ID); ok {
+			out, fx := a.equip.Dress(body, v.pose.Body, ls, t.Color, role == team.Chef)
+			return out, fx, nil
+		}
+	}
+	return ls, len(ls) - len(a.char.Bodies[body].FX), nil
 }
 
 // handoff : une session ouverte par /resume prolonge celle d'avant. Son bonhomme reste
@@ -689,6 +828,9 @@ func (a *app) handoff(all []*session.Session, now time.Time) {
 		}
 		if a.selected == prev.ID {
 			a.selected = s.ID
+		}
+		if a.teams != nil { // même processus : il garde sa place et son rôle dans l'équipe
+			a.teams.Relay(prev.ID, s.ID)
 		}
 		v := a.views[i]
 		v.sess = s
@@ -846,7 +988,7 @@ func (a *app) startDust(v *view, now time.Time) {
 // donne où la poser : dans le repère de l'emplacement, x depuis le bord gauche du corps,
 // y depuis la ligne des pieds. Faux s'il n'a jamais été résolu.
 func (a *app) poseImage(v *view) (img *image.NRGBA, at image.Point, ok bool) {
-	ls, err := a.char.Layers(string(v.look.Body), v.pose, string(v.look.Emotion))
+	ls, _, err := a.dress(v) // l'équipement part en poussière avec lui
 	if err != nil {
 		return nil, image.Point{}, false
 	}
@@ -999,6 +1141,19 @@ func (a *app) dismiss(x, y float32) {
 func (a *app) seedDemo(now time.Time) {
 	if opt.pin != "" { // un seul bonhomme, dont l'aspect est imposé par update
 		a.store.Apply(session.Event{Session: "pin", Name: "SessionStart", Cwd: opt.pin, Transcript: demoJournal(55, "Épinglé : "+opt.pin)}, now)
+		if c, ok := team.ParseColor(opt.team); ok { // vérifier l'équipement : -team or [-chief]
+			if opt.chief {
+				a.teams.CreateWith("pin", "pin", c)
+			} else { // un ouvrier : son chef est absent de l'île, l'équipe vit par lui
+				a.teams.CreateWith("pin", "chef-absent", c)
+				a.teams.Join("pin", "pin")
+				a.teams.Leave("chef-absent")
+			}
+		}
+		return
+	}
+	if opt.teams {
+		a.seedTeamsDemo(now)
 		return
 	}
 	if opt.resume || opt.clear { // un seul bonhomme, qui « reprend » (ou « efface ») une session toutes les quelques secondes
@@ -1011,6 +1166,30 @@ func (a *app) seedDemo(now time.Time) {
 	a.store.Apply(session.Event{Session: "attend", Name: "PermissionRequest", Cwd: "attend", Tool: "Bash", Transcript: demoJournal(92, "Un titre de session volontairement très long pour montrer que le nom est coupé à cinquante caractères")}, now)
 	a.store.Apply(session.Event{Session: "équipe", Name: "UserPromptSubmit", Cwd: "sous-agents", Transcript: demoJournal(50, "Une équipe de sous-agents")}, now)
 	a.demoAgents(now)
+}
+
+// seedTeamsDemo (-teams) : deux équipes et un clawd hors équipe. Les sessions arrivent
+// mêlées, l'île les regroupe : chaque chef suivi de ses ouvriers. Les couleurs suivent les
+// vraies règles (tirées au hasard, le diamant en dernier). Le premier chef mine (casque de
+// 3/4), le second compacte (casque posé au sol) ; un clic du milieu fait partir un membre.
+// Pour voir le sommeil sans attendre : -happy 3s -neutral 3s -sad 3s.
+func (a *app) seedTeamsDemo(now time.Time) {
+	ev := func(id, name, tool string, pct int, title string) {
+		a.store.Apply(session.Event{Session: id, Name: name, Cwd: "équipes", Tool: tool, Transcript: demoJournal(pct, title)}, now)
+	}
+	ev("solo", "Stop", "", 30, "Un clawd hors équipe")
+	ev("chef-1", "UserPromptSubmit", "", 45, "Chef : refonte de l'API")
+	ev("chef-2", "PreCompact", "", 88, "Chef : migration de la base")
+	ev("ouvrier-1a", "Stop", "", 25, "Ouvrier : routes")
+	ev("ouvrier-2a", "UserPromptSubmit", "", 60, "Ouvrier : scripts SQL")
+	ev("ouvrier-1b", "PermissionRequest", "Bash", 70, "Ouvrier : tests")
+	ev("ouvrier-2b", "Stop", "", 15, "Ouvrier : sauvegardes")
+	a.teams.Create("demo-1", "chef-1")
+	a.teams.Join("demo-1", "ouvrier-1a")
+	a.teams.Join("demo-1", "ouvrier-1b")
+	a.teams.Create("demo-2", "chef-2")
+	a.teams.Join("demo-2", "ouvrier-2a")
+	a.teams.Join("demo-2", "ouvrier-2b")
 }
 
 const (
@@ -1203,16 +1382,15 @@ func (a *app) layout(i int, v *view) []placed {
 	if v.burst != nil {
 		return a.burstLayer(i, v)
 	}
-	ls, err := a.char.Layers(string(v.look.Body), v.pose, string(v.look.Emotion))
+	ls, k, err := a.dress(v)
 	if err != nil {
 		panic(err)
 	}
-	// le corps et ses yeux, les particules des sous-agents au-dessus de la tête, puis les
-	// effets du corps : ce qui monte jusqu'aux particules (panneau d'attente, bulle,
-	// piston, roche qui retombe) passe devant elles. Le corps reste le premier calque
-	// (l'étiquette s'y ancre), les engrenages du /resume le dernier.
+	// le corps et ses yeux (et l'équipement d'une équipe), les particules des sous-agents
+	// au-dessus de la tête, puis les effets du corps : ce qui monte jusqu'aux particules
+	// (panneau d'attente, bulle, piston, roche qui retombe) passe devant elles. Le corps
+	// reste le premier calque (l'étiquette s'y ancre), les engrenages du /resume le dernier.
 	ps := a.place(i, ls)
-	k := len(ps) - len(a.char.Bodies[string(v.look.Body)].FX) // Layers : corps, yeux, puis un calque par effet
 	out := make([]placed, 0, len(ps)+len(v.particles)+1)
 	out = append(append(append(out, ps[:k]...), v.particles...), ps[k:]...)
 	return append(out, a.gearLayer(i, v)...)

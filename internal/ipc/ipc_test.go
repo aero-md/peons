@@ -192,3 +192,64 @@ func TestSlowClientDoesNotBlockOthers(t *testing.T) {
 		t.Fatal("un client lent bloque les autres")
 	}
 }
+
+// Une requête reçoit sa réponse sur la même connexion ; l'appelant est identifié par
+// son processus Claude Code.
+func TestAskGetsReply(t *testing.T) {
+	isolate(t)
+	s, err := ListenWith(func(session.Event) {}, func(r Request) Reply {
+		if r.Op != "team.create" || r.PID != 42 || r.Started != 7 || r.Args["x"] != "y" {
+			return Reply{Err: fmt.Sprintf("requête déformée : %+v", r)}
+		}
+		return Reply{Data: []byte(`{"team":"abc"}`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	r, err := Ask(Request{Op: "team.create", PID: 42, Started: 7, Args: map[string]string{"x": "y"}})
+	if err != nil || r.Err != "" || string(r.Data) != `{"team":"abc"}` {
+		t.Fatalf("réponse %+v, erreur %v", r, err)
+	}
+}
+
+// Sans répondeur (ou pour une requête invalide), la connexion se ferme sans réponse :
+// Ask échoue au lieu d'attendre.
+func TestAskWithoutAnswerFails(t *testing.T) {
+	isolate(t)
+	listen(t)
+	start := time.Now()
+	if _, err := Ask(Request{Op: "team.create"}); err == nil {
+		t.Fatal("Ask doit échouer sans répondeur")
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("Ask a attendu %v", d)
+	}
+}
+
+// Le champ Team d'un événement (PEONS_TEAM du hook) arrive tel quel, et un événement
+// n'est jamais pris pour une requête.
+func TestTeamTravelsWithTheEvent(t *testing.T) {
+	isolate(t)
+	asked := make(chan bool, 1)
+	got := make(chan session.Event, 1)
+	s, err := ListenWith(func(ev session.Event) { got <- ev }, func(Request) Reply { asked <- true; return Reply{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	want := session.Event{Session: "w", Name: "SessionStart", Team: "t-1"}
+	if err := Send(want); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-got:
+		if ev != want {
+			t.Errorf("reçu %+v, attendu %+v", ev, want)
+		}
+	case <-asked:
+		t.Fatal("un événement a été pris pour une requête")
+	case <-time.After(2 * time.Second):
+		t.Fatal("événement non reçu")
+	}
+}

@@ -630,12 +630,31 @@ func (c *Character) eachPlaced(f func(img *image.NRGBA, at image.Point)) {
 	}
 }
 
+// Placed est une image dessinée hors du manifest (l'équipement d'une équipe), placée
+// dans le repère de eachPlaced : x depuis le bord gauche du corps, y depuis la ligne du
+// sol (négatif au-dessus).
+type Placed struct {
+	Image *image.NRGBA
+	At    image.Point
+}
+
+// eachPlacedWith : eachPlaced, puis les images en plus.
+func (c *Character) eachPlacedWith(extra []Placed, f func(img *image.NRGBA, at image.Point)) {
+	c.eachPlaced(f)
+	for _, p := range extra {
+		f(p.Image, p.At)
+	}
+}
+
 // Reach donne le rectangle des pixels opaques que le personnage peut dessiner,
 // toutes poses, émotions et effets confondus, dans le repère de eachPlaced. Rien
 // de dessiné : le rectangle vide.
-func (c *Character) Reach() image.Rectangle {
+func (c *Character) Reach() image.Rectangle { return c.ReachWith(nil) }
+
+// ReachWith : Reach, en comptant aussi des images dessinées hors du manifest.
+func (c *Character) ReachWith(extra []Placed) image.Rectangle {
 	var r image.Rectangle
-	c.eachPlaced(func(img *image.NRGBA, at image.Point) {
+	c.eachPlacedWith(extra, func(img *image.NRGBA, at image.Point) {
 		if o := opaqueBounds(img); !o.Empty() {
 			r = r.Union(o.Add(at))
 		}
@@ -650,28 +669,79 @@ func (c *Character) Reach() image.Rectangle {
 // ligne par ligne, pas sur les rectangles : une bulle en hauteur peut passer
 // au-dessus de la roche du voisin.
 func (c *Character) Spacing() int {
-	left, right := map[int]int{}, map[int]int{} // par ligne : le pixel opaque le plus à gauche, le plus à droite
-	c.eachPlaced(func(img *image.NRGBA, at image.Point) {
-		b := img.Bounds()
-		for y := b.Min.Y; y < b.Max.Y; y++ {
-			for x := b.Min.X; x < b.Max.X; x++ {
-				if img.NRGBAAt(x, y).A == 0 {
-					continue
+	all := c.Drawn(false)
+	return Gap(all, all)
+}
+
+// Drawn donne tout ce que le personnage peut dessiner, dans le repère de eachPlaced.
+// steady : sans les frames qui figent le reste (Effect.Hold : les éclats et la chute de
+// la roche), qui ne durent qu'un instant.
+func (c *Character) Drawn(steady bool) []Placed {
+	var out []Placed
+	for _, b := range c.Bodies {
+		for _, fr := range b.Frames {
+			top := image.Pt(0, -fr.Image.Bounds().Dy())
+			out = append(out, Placed{fr.Image, top})
+			if fr.Eyes != nil {
+				eyes := []*image.NRGBA{fr.EyesImage}
+				if fr.EyesImage == nil {
+					eyes = eyes[:0]
+					for _, e := range c.Eyes {
+						eyes = append(eyes, e)
+					}
+					if b.Blink != nil {
+						eyes = append(eyes, b.Blink.Image)
+					}
 				}
-				py, px := at.Y+y, at.X+x
-				if l, ok := left[py]; !ok || px < l {
-					left[py] = px
+				for _, e := range eyes {
+					out = append(out, Placed{e, top.Add(eyeAt(fr.Eyes, e))})
 				}
-				if r, ok := right[py]; !ok || px > r {
-					right[py] = px
+			}
+			for _, name := range b.FX {
+				e := c.FX[name]
+				for i, fx := range e.Frames {
+					if steady && e.holds(i) {
+						continue
+					}
+					out = append(out, Placed{fx.Image, top.Add(fx.At)})
 				}
 			}
 		}
+	}
+	return out
+}
+
+// Gap donne le plus petit écart, du bord gauche d'un corps à celui du suivant, pour
+// qu'aucun pixel de left (ce que peut dessiner le premier) ne touche un pixel de right
+// (ce que peut dessiner le second), même en diagonale ; au moins 1.
+func Gap(left, right []Placed) int {
+	rightmost, leftmost := map[int]int{}, map[int]int{} // par ligne : le bord droit du premier, le bord gauche du second
+	scan := func(ps []Placed, keep func(px, py int)) {
+		for _, p := range ps {
+			b := p.Image.Bounds()
+			for y := b.Min.Y; y < b.Max.Y; y++ {
+				for x := b.Min.X; x < b.Max.X; x++ {
+					if p.Image.NRGBAAt(x, y).A != 0 {
+						keep(p.At.X+x, p.At.Y+y)
+					}
+				}
+			}
+		}
+	}
+	scan(left, func(px, py int) {
+		if r, ok := rightmost[py]; !ok || px > r {
+			rightmost[py] = px
+		}
+	})
+	scan(right, func(px, py int) {
+		if l, ok := leftmost[py]; !ok || px < l {
+			leftmost[py] = px
+		}
 	})
 	s := 1
-	for y, r := range right {
+	for y, r := range rightmost {
 		for dy := -1; dy <= 1; dy++ { // la ligne et ses deux voisines : pas de contact en diagonale
-			if l, ok := left[y+dy]; ok {
+			if l, ok := leftmost[y+dy]; ok {
 				s = max(s, r-l+2) // le voisin commence au plus tôt en r+2 : la colonne r+1 reste vide
 			}
 		}

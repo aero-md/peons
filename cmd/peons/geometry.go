@@ -4,6 +4,7 @@ import (
 	"image"
 
 	"peons/internal/avatar"
+	"peons/internal/equip"
 	"peons/internal/terrain"
 )
 
@@ -19,6 +20,12 @@ type crowd struct {
 }
 
 func crowdOf(c *avatar.Character) crowd { return crowd{slot: c.Spacing(), reach: c.Reach()} }
+
+// teamCrowdOf : l'écart quand des équipes sont là, équipement compris (la pioche tenue
+// ou posée dépasse à gauche du corps, le casque au-dessus de la tête).
+func teamCrowdOf(c *avatar.Character, kit *equip.Set) crowd {
+	return crowd{slot: kit.Spacing(), reach: c.ReachWith(kit.Extras())}
+}
 
 // geometry est la disposition horizontale de la fenêtre, en pixels d'art : où sont
 // l'île et les bonhommes.
