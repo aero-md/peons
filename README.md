@@ -23,7 +23,7 @@ claude plugin install peons --marketplace aero-md/peons
 
 Au démarrage de la prochaine session, le plugin branche les hooks et télécharge `peons.exe` depuis les releases GitHub (SHA-256 vérifié). Le tout premier démarrage peut afficher « erreur normale au premier lancement » : l'exe est encore en cours de téléchargement, sans conséquence. Les sessions déjà ouvertes ne sont prises en compte qu'à leur redémarrage.
 
-Mises à jour : `/peons:update` pour l'exe, `claude plugin update peons@peons` pour le plugin. Si d'anciens hooks de peons traînent dans `~/.claude/settings.json`, l'application le signale : retire-les, sinon chaque événement arrive en double. Mise à jour automatique du plugin, commandes, fonctionnement du hook, architecture : tout est dans [`docs/technique.md`](docs/technique.md).
+Mises à jour : `/peons:update` pour l'exe ; pour le plugin, `claude plugin marketplace update peons` puis `claude plugin update peons@peons` (sans la première, la seconde ne voit pas la nouvelle version). Si d'anciens hooks de peons traînent dans `~/.claude/settings.json`, l'application le signale : retire-les, sinon chaque événement arrive en double. Mise à jour automatique du plugin, commandes, fonctionnement du hook, architecture : tout est dans [`docs/technique.md`](docs/technique.md).
 
 ## Ce que chaque état veut dire
 
@@ -139,7 +139,7 @@ Bon à savoir :
 - Chaque ouvrier est une session complète : il consomme autant qu'une session ouverte à la main. Une tâche par ouvrier, assez grosse pour valoir le coup.
 - Il faut Claude Code 2.1.234 ou plus récent (messagerie entre sessions sous Windows), `claude` dans le `PATH`, et Windows Terminal (sinon chaque ouvrier s'ouvre dans une console).
 - Les outils du chef viennent du serveur MCP du plugin (`peons.exe mcp`), que Claude Code lance dans chaque session.
-- Si tu avais déjà Peons : `claude plugin update peons@peons`, puis `/peons:update` (l'exe ne se met pas à jour tout seul). Quitte ensuite Peons depuis son icône, le prochain événement le relancera dans sa nouvelle version, et redémarre tes sessions Claude Code.
+- Si tu avais déjà Peons : `claude plugin marketplace update peons` puis `claude plugin update peons@peons`, et `/peons:update` (l'exe ne se met pas à jour tout seul). Quitte ensuite Peons depuis son icône, le prochain événement le relancera dans sa nouvelle version, et redémarre tes sessions Claude Code.
 
 ## Au survol, les détails
 
