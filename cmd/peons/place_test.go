@@ -33,3 +33,35 @@ func TestClampTo(t *testing.T) {
 		t.Errorf("fenêtre trop grande : %v, attendu %v", got, area.Min)
 	}
 }
+
+// L'échelle descend juste assez pour que la fenêtre tienne en largeur, jamais sous
+// minScale, jamais au-dessus de celle voulue.
+func TestScaleFor(t *testing.T) {
+	tests := []struct {
+		name          string
+		want, w, room int
+		wantScale     int
+	}{
+		{"tient à l'échelle voulue", 3, 332, 1920, 3},
+		{"8 clawd à 8× sur 1920 : 5×", 8, 332, 1920, 5},
+		{"pile la largeur", 3, 640, 1920, 3},
+		{"un pixel de trop", 3, 640, 1919, 2},
+		{"tient tout juste à 1×", 3, 1910, 1920, 1},
+		{"même 1× déborde : 1× quand même", 3, 1932, 1920, minScale},
+		{"plus de place ne dépasse pas celle voulue", 2, 100, 3840, 2},
+		{"largeur inconnue", 4, 0, 1920, 4},
+	}
+	for _, tt := range tests {
+		if got := scaleFor(tt.want, tt.w, tt.room); got != tt.wantScale {
+			t.Errorf("%s : %d×, attendu %d×", tt.name, got, tt.wantScale)
+		}
+	}
+	for want := minScale; want <= maxScale; want++ {
+		for w := 1; w <= 2000; w += 37 {
+			u := scaleFor(want, w, 1920)
+			if u < minScale || u > want || (u > minScale && u*w > 1920) || (u < want && (u+1)*w <= 1920) {
+				t.Fatalf("scaleFor(%d, %d, 1920) = %d", want, w, u)
+			}
+		}
+	}
+}

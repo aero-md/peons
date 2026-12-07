@@ -24,6 +24,27 @@ func clampTo(r, area image.Rectangle) image.Point {
 	return image.Pt(x, y)
 }
 
+// scaleFor : la plus grande échelle, au plus want, à laquelle une fenêtre large de w
+// pixels d'art tient dans room pixels d'écran ; minScale si même celle-là déborde.
+func scaleFor(want, w, room int) int {
+	if w <= 0 {
+		return want
+	}
+	return max(minScale, min(want, room/w))
+}
+
+// fitScale : l'échelle des clawd pour une fenêtre de n emplacements. C'est celle
+// voulue (scale), sauf si la fenêtre déborderait en largeur de l'écran où elle est
+// ancrée (centerX, top) : alors la plus grande qui y tient. Elle remonte d'elle-même
+// quand la place revient. Sans écran à consulter (les tests) : celle voulue.
+func (a *app) fitScale(n int) int {
+	area, ok := workArea(image.Rect(a.centerX, a.top, a.centerX+1, a.top+1))
+	if !ok {
+		return a.scale
+	}
+	return scaleFor(a.scale, a.frameFor(n).g.w, area.Dx())
+}
+
 // fit donne la position (coin haut-gauche) la plus proche de (x, y) où toute la
 // fenêtre est visible : ni sous la barre des tâches ni hors de l'écran.
 func (a *app) fit(x, y int) (int, int) {

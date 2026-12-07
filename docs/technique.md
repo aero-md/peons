@@ -67,7 +67,7 @@ Elle est en pixel art, comme les clawd. Toutes les mesures sont en pixels d'art,
 
 - **Claude Code** : avertissement si d'anciens hooks de peons traînent dans `settings.json` ;
 - **Toujours afficher**, même sans session (sinon l'overlay se cache) ;
-- **Taille des clawd** (1× à 8×) : l'île et la fenêtre suivent ;
+- **Taille des clawd** (1× à 8×) : l'île et la fenêtre suivent. C'est une taille voulue : si la fenêtre déborderait en largeur de l'écran où elle est ancrée, l'échelle effective descend à la plus grande qui y tient (`fitScale`, jamais sous 1×), et remonte toute seule quand la place revient. Vérifié à chaque redimensionnement (arrivée ou départ d'un clawd, réglage) et au lâcher d'un glisser (un autre écran) ; la glissière garde la taille voulue, une ligne ambre dit quand elle est réduite ;
 - **Taille de l'étiquette** (1× à 4× par quarts) : l'étiquette de survol, indépendante de la taille des clawd ;
 - **Afficher l'île** : décochée, la fenêtre se réduit à la zone où dessinent les clawd, sans marge, jusqu'à la ligne des pieds ; lâchés contre un bord ou la barre des tâches, ils s'y calent pieds sur la barre ; le bas de la roche du mineur, qui s'enfonce dans l'herbe, est coupé au sol ; les clawd ne bougent pas quand on bascule. Sans session, rien n'est affiché, même avec « Toujours afficher » ;
 - **Taille de l'île automatique** ou **Sections de l'île** (1 à 60) ;
@@ -111,7 +111,7 @@ réponse finie ─ content ─ (2 min) ─ neutre ─┴─ (5 min) ─ triste �
 - **L'île est faite de morceaux dessinés** (`assets/terrain`) : extrémité gauche, autant de sections centrales qu'il faut, extrémité droite. Chaque section prend au hasard l'une des 5 variantes, tirée une fois pour toutes (agrandir l'île ne change pas les sections déjà posées). Elles se raccordent dans n'importe quel ordre et aux deux extrémités (même silhouette aux jointures, vérifiée par un test). `terrain.json` fixe la ligne des pieds (`feet`) et la zone de garde (`guard`, 12 px).
 - **Les corps sont centrés sur l'île**, à au moins `guard` pixels de chaque bord pour qu'aucun ne se tienne sur la pente de l'extrémité. L'île automatique est la plus petite qui garantisse cette zone ; une île manuelle trop courte les laisse déborder. La fenêtre contient l'île, tout ce que dessinent les bonhommes (la bulle du dernier dépasse à droite) et 4 px de marge (`geometry.go`).
 - **Les clawd sont serrés au plus près sans se toucher** : l'écart d'un corps au suivant (`avatar.Spacing`) est calculé au chargement, ligne par ligne, sur tout ce qu'un clawd peut dessiner (bulle, banc, roche, panneau…) : au moins un pixel vide entre voisins, quelles que soient leurs poses, même en diagonale. La bulle de l'un peut ainsi passer au-dessus du suivant. Un sprite plus large écarte les clawd sans toucher au code.
-- Au plus **8 bonhommes affichés** (les plus anciens cèdent la place) et **32 sessions suivies** (la plus silencieuse est oubliée au-delà).
+- Au plus **50 bonhommes affichés** (un garde-fou plus qu'une limite : au-delà, les plus anciens cèdent la place) et **64 sessions suivies** (la plus silencieuse est oubliée au-delà). L'île automatique va jusqu'à `maxSections` = 128 sections, de quoi porter les 50, équipement compris ; un test le vérifie. À 50, la fenêtre fait ≈ 1 930 px d'art : l'échelle descend à 1×, et sur un écran plus étroit que ça, même 1× déborde, son coin haut-gauche reste alors visible.
 
 ## Le personnage (`assets/characters/clawd`)
 

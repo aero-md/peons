@@ -20,8 +20,9 @@ import (
 
 const (
 	// MaxSessions borne le nombre de sessions suivies ; au-delà, la plus
-	// silencieuse est oubliée.
-	MaxSessions = 32
+	// silencieuse est oubliée. Au moins autant que de bonhommes affichés (maxShown,
+	// dans cmd/peons), avec de la marge pour les sessions sans bonhomme (UnusedAfter).
+	MaxSessions = 64
 	// ExpireAfter : une session sans aucun événement depuis ce délai est
 	// considérée comme partie (terminal fermé sans SessionEnd, PID inconnu).
 	ExpireAfter = 2 * time.Hour

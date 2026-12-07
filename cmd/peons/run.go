@@ -59,11 +59,11 @@ var opt struct {
 }
 
 const (
-	islandPad   = 4  // pixels d'art entre le bord de la fenêtre et ce qu'elle contient
-	headroom    = 8  // au-dessus du corps, pour la bulle
-	maxSections = 60 // sections centrales de l'île au plus
-	maxShown    = 8  // bonhommes affichés ; les plus anciens cèdent la place
-	topGap      = 30 // distance au haut de l'écran à la première utilisation
+	islandPad   = 4   // pixels d'art entre le bord de la fenêtre et ce qu'elle contient
+	headroom    = 8   // au-dessus du corps, pour la bulle
+	maxSections = 128 // sections centrales de l'île au plus : de quoi porter maxShown clawd, équipement compris (120 à 50)
+	maxShown    = 50  // bonhommes affichés, un simple garde-fou : au-delà, les plus anciens cèdent la place
+	topGap      = 30  // distance au haut de l'écran à la première utilisation
 
 	// Échelle : pixels d'écran par pixel de sprite (1 = un pour un).
 	defaultScale = 3
@@ -174,7 +174,8 @@ type app struct {
 	below        int     // pixels d'art sous la ligne des pieds
 	W, H, ground int     // taille de la fenêtre et ligne des pieds, en pixels écran
 	centerX, top int     // position : milieu du bord haut, pour grandir autour du même axe
-	ui           int     // échelle des sprites, du socle d'herbe et de la fenêtre
+	ui           int     // échelle des sprites, du socle d'herbe et de la fenêtre : scale, ou moins (voir fitScale)
+	scale        int     // échelle voulue (réglages ou -ui) ; ui en descend quand la fenêtre déborderait de l'écran en largeur
 	tipSize      float64 // taille de l'étiquette de survol (1 à maxTipSize, par tipStep), à part de ui
 	shown        bool
 	appeared     bool // vrai après le premier peuplement : les clawd suivants arrivent par un portail
@@ -276,10 +277,11 @@ func runApp() {
 	if m := a.prefs.SadMin; m > 0 && !explicit["sad"] {
 		a.cfg.SadFor = time.Duration(m) * time.Minute
 	}
-	a.ui = clampScale(opt.ui)
+	a.scale = clampScale(opt.ui)
 	if s := a.prefs.Scale; s > 0 && !explicit["ui"] {
-		a.ui = clampScale(s)
+		a.scale = clampScale(s)
 	}
+	a.ui = a.scale // resize la réduit si la fenêtre ne tient pas dans l'écran
 	tip := a.prefs.TipSize
 	if tip == 0 {
 		tip = float64(a.prefs.TipScale) // réglée avant les demi-pas
@@ -405,14 +407,14 @@ func (a *app) setHappy(d time.Duration) {
 
 func clampScale(s int) int { return max(minScale, min(maxScale, s)) }
 
-// setScale change la taille des clawd : le socle d'herbe et la fenêtre suivent,
-// autour du même axe.
+// setScale change la taille voulue des clawd : le socle d'herbe et la fenêtre suivent,
+// autour du même axe, à cette échelle ou moins si la fenêtre ne tient pas dans l'écran.
 func (a *app) setScale(s int) {
 	s = clampScale(s)
-	if s == a.ui {
+	if s == a.scale {
 		return
 	}
-	a.ui, a.prefs.Scale = s, s
+	a.scale, a.prefs.Scale = s, s
 	a.savePrefs()
 	a.n = -1 // force la reconstruction de la fenêtre, de l'îlot et de la forme
 	a.resize(a.slots())
@@ -951,6 +953,12 @@ func (a *app) resize(n int) {
 		a.ov.Hide()
 		a.shown = false
 		return
+	}
+	if u := a.fitScale(n); u != a.ui {
+		if opt.trace {
+			fmt.Printf("échelle %d× (voulue %d×) pour %d emplacements\n", u, a.scale, n)
+		}
+		a.ui = u
 	}
 	u := a.ui
 	f := a.frameFor(n)

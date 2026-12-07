@@ -649,9 +649,13 @@ func (s *settings) build(now time.Time) (height int) {
 	y += s.checkbox(y, "Toujours afficher, même sans session", a.prefs.AlwaysShow, func() { a.setAlways(!a.prefs.AlwaysShow) })
 	y += s.p(4)
 
-	y += s.slider(y, "scale", "Taille des clawd", fmt.Sprintf("%d×", a.ui),
-		maxScale-minScale+1, a.ui-minScale, func(i int) { a.setScale(minScale + i) })
-	y += s.hint(y, "1× : un pixel d'écran par pixel du sprite, 2× : deux, etc.", colMuted) + s.p(8)
+	y += s.slider(y, "scale", "Taille des clawd", fmt.Sprintf("%d×", a.scale),
+		maxScale-minScale+1, a.scale-minScale, func(i int) { a.setScale(minScale + i) })
+	y += s.hint(y, "1× : un pixel d'écran par pixel du sprite, 2× : deux, etc.", colMuted)
+	if a.shown && a.ui < a.scale {
+		y += s.hint(y, fmt.Sprintf("Réduite à %d× : à %d×, les clawd ne tiendraient pas dans la largeur de l'écran. Elle remonte toute seule quand la place revient.", a.ui, a.scale), colAmber)
+	}
+	y += s.p(8)
 
 	tipSteps := int(math.Round((maxTipSize-minTipSize)/tipStep)) + 1
 	y += s.slider(y, "tip", "Taille de l'étiquette", fmtTipSize(a.tipSize),

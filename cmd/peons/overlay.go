@@ -122,7 +122,13 @@ func (a *app) pointer(p pointer) {
 		if a.drag.moved {
 			// lâché sous la barre des tâches ou hors écran : on ramène la fenêtre en vue
 			x, y := a.ov.Position()
-			if fx, fy := a.fit(x, y); fx != x || fy != y {
+			a.centerX, a.top = x+a.W/2, y
+			if a.fitScale(a.n) != a.ui {
+				// sur un écran plus étroit, ou plus large : l'échelle suit (resize la recale aussi)
+				a.n = -1
+				a.resize(a.slots())
+				x, y = a.ov.Position()
+			} else if fx, fy := a.fit(x, y); fx != x || fy != y {
 				a.ov.SetPosition(fx, fy)
 				x, y = fx, fy
 			}

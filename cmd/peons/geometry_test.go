@@ -8,6 +8,7 @@ import (
 	"peons/internal/avatar"
 	"peons/internal/mood"
 	"peons/internal/prefs"
+	"peons/internal/session"
 	"peons/internal/terrain"
 )
 
@@ -57,6 +58,20 @@ func TestAutoIslandKeepsAGuardZone(t *testing.T) {
 	}
 }
 
+// maxShown est atteignable : le Store suit au moins autant de sessions, et l'île
+// automatique porte maxShown bonhommes sans buter sur maxSections, équipement compris.
+func TestMaxShownFits(t *testing.T) {
+	if session.MaxSessions < maxShown {
+		t.Errorf("le Store suit %d sessions, moins que les %d bonhommes affichables", session.MaxSessions, maxShown)
+	}
+	a := teamApp(t)
+	for _, c := range []crowd{a.crowd, a.teamCrowd} {
+		if need := a.terr.SectionsFor(c.span(maxShown) + 2*a.terr.Guard); need > maxSections {
+			t.Errorf("écart de %d px : %d bonhommes demandent %d sections, maxSections = %d", c.slot, maxShown, need, maxSections)
+		}
+	}
+}
+
 // contains : l'île et tout ce que dessinent les n bonhommes tiennent dans la
 // fenêtre, à islandPad de ses bords.
 func contains(g geometry, cr crowd, n int) bool {
@@ -88,7 +103,7 @@ func testApp(t *testing.T, p prefs.Prefs) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &app{char: char, terr: realTerrain(t), crowd: crowdOf(char), ui: 3, prefs: p}
+	return &app{char: char, terr: realTerrain(t), crowd: crowdOf(char), ui: 3, scale: 3, prefs: p}
 }
 
 // drawn : le rectangle (pixels d'écran) des pixels opaques que les n bonhommes
