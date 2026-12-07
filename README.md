@@ -1,4 +1,4 @@
-# Peons
+# Peons (Windows only)
 
 **Un petit bonhomme par session Claude Code, sur une île d'herbe qui flotte sur ton bureau.**
 
