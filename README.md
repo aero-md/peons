@@ -15,11 +15,21 @@ Pas de fenêtre à ouvrir, les Clawd restent au-dessus des autres fenêtres, en 
 
 ## Installation
 
-Windows uniquement. Une commande :
+Windows uniquement.
+
+### Depuis le terminal (CLI)
+
+Une commande :
 
 ```
 claude plugin install peons --marketplace aero-md/peons
 ```
+
+### Depuis l'application de bureau
+
+Dans l'onglet **Code** (Git requis) : **Plug-ins** → **Ajouter** → **Ajouter une marketplace** → **Ajouter depuis un dépôt**, entre `aero-md/peons`, puis ajoute **peons**.
+
+### Premier démarrage et mises à jour
 
 Au démarrage de la prochaine session, le plugin branche les hooks et télécharge `peons.exe` depuis les releases GitHub (SHA-256 vérifié). Le tout premier démarrage peut afficher « erreur normale au premier lancement » : l'exe est encore en cours de téléchargement, sans conséquence. Les sessions déjà ouvertes ne sont prises en compte qu'à leur redémarrage.
 
