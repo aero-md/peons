@@ -42,7 +42,7 @@ Options de `run` (les durées de cycle et `-ui` priment sur les réglages, pour 
 | `-trace` | affiche chaque changement d'aspect (garde la console) |
 | `-stats 10s` | journalise l'état du tas Go à cette cadence |
 
-Fichiers de l'utilisateur : `prefs.json` et `teams.json` (les équipes, reprises au lancement) dans le dossier de configuration (`%AppData%\peons`), `peons.log` (tronqué au-delà de 64 Ko) et la socket dans le dossier de cache (`%LocalAppData%\peons`). Pour tester sans les écraser, lancer avec `APPDATA`, `LOCALAPPDATA` et `CLAUDE_CONFIG_DIR` pointant vers un dossier temporaire.
+Fichiers de l'utilisateur : `prefs.json` et `teams.json` (les équipes, reprises au lancement) dans le dossier de configuration (`%AppData%\peons`), `peons.log` (tronqué au-delà de 64 Ko) dans le dossier de cache (`%LocalAppData%\peons`), et la socket dans `%UserProfile%\.peons`, hors d'AppData : quand l'application de bureau Claude est installée en MSIX, Windows redirige AppData pour elle et ses hooks, et une socket Unix n'y fonctionne pas (`bind: An invalid argument was supplied`). Pour tester sans les écraser, lancer avec `APPDATA`, `LOCALAPPDATA`, `XDG_RUNTIME_DIR` (la socket) et `CLAUDE_CONFIG_DIR` pointant vers un dossier temporaire.
 
 ## Interactions
 

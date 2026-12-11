@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,7 +19,48 @@ func isolate(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", dir)
-	t.Setenv("LocalAppData", dir) // os.UserCacheDir sous Windows
+	t.Setenv("LocalAppData", t.TempDir()) // l'ancienne socket (dial), sous Windows
+}
+
+// La socket par défaut n'est pas dans AppData, que Windows redirige pour les
+// processus de l'application de bureau Claude (paquet MSIX).
+func TestDefaultPathIsOutsideAppData(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	path, err := Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, ".peons", "peons.sock"); path != want {
+		t.Errorf("socket %s, attendu %s", path, want)
+	}
+}
+
+// Une version d'avant ~/.peons qui tourne encore reçoit les événements, et une
+// nouvelle instance s'efface devant elle.
+func TestOlderInstanceIsStillReached(t *testing.T) {
+	isolate(t)
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, "peons", "peons.sock")
+	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if err := Send(session.Event{Session: "s", Name: "Stop"}); err != nil {
+		t.Errorf("l'ancienne instance n'est pas jointe : %v", err)
+	}
+	if _, err := Listen(func(session.Event) {}); err != ErrRunning {
+		t.Errorf("erreur %v, attendu ErrRunning", err)
+	}
 }
 
 func listen(t *testing.T) (*Server, chan session.Event) {
@@ -69,7 +111,7 @@ func TestSecondInstanceIsRefused(t *testing.T) {
 
 // Plusieurs hooks simultanés lancent chacun l'application : un seul processus
 // doit écouter, les autres doivent s'effacer avec ErrRunning, jamais une erreur
-// de bind (« bind: An invalid argument was supplied » sous Windows).
+// de bind.
 func TestSimultaneousStartsOneWinner(t *testing.T) {
 	isolate(t)
 	const n = 6

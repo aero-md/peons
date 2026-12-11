@@ -78,7 +78,8 @@ func TestMCPHandshake(t *testing.T) {
 // socket ; team_recruit ouvre l'ouvrier avec son nom, PEONS_TEAM et la tâche.
 func TestMCPToolsThroughIPC(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("LocalAppData", dir) // la socket de test
+	t.Setenv("XDG_RUNTIME_DIR", dir) // la socket de test
+	t.Setenv("LocalAppData", dir)
 	t.Setenv("CLAUDE_PROJECT_DIR", dir)
 	a := teamApp(t)
 	t0 := time.Now()
@@ -134,6 +135,7 @@ func TestMCPToolsThroughIPC(t *testing.T) {
 
 // Sans application qui écoute, l'outil répond par une erreur claire, sans attendre.
 func TestMCPWithoutApp(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	t.Setenv("LocalAppData", t.TempDir())
 	start := time.Now()
 	got := mcpSession(t, ipc.Request{PID: 42}, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"team_status","arguments":{}}}`)
