@@ -33,7 +33,7 @@ func teamApp(t *testing.T) *app {
 	}
 	a.ov, a.rng, a.cfg = &fakeOverlay{}, rand.New(rand.NewSource(1)), mood.DefaultConfig
 	a.equip, a.teams = kit, team.New(func(int) int { return 0 })
-	a.baseCrowd, a.teamCrowd = a.crowd, teamCrowdOf(a.char, kit)
+	a.crowds = crowdsOf(a.char, kit)
 	return a
 }
 
@@ -66,8 +66,8 @@ func TestTeamsGroupOnTheIsland(t *testing.T) {
 		a.store.Apply(session.Event{Session: id, Name: "Stop", Cwd: id}, t0)
 	}
 	a.update(t0)
-	if got := ids(a); !slices.Equal(got, []string{"a", "chef", "b", "w1", "c", "w2"}) || a.crowd != a.baseCrowd {
-		t.Fatalf("sans équipe : ordre %v, écart %d (attendu %d)", got, a.crowd.slot, a.baseCrowd.slot)
+	if got := ids(a); !slices.Equal(got, []string{"a", "chef", "b", "w1", "c", "w2"}) || a.crowd != a.crowds[0] {
+		t.Fatalf("sans équipe : ordre %v, écart %d (attendu %d)", got, a.crowd.slot, a.crowds[0].slot)
 	}
 	w := a.W
 
@@ -79,8 +79,8 @@ func TestTeamsGroupOnTheIsland(t *testing.T) {
 	if got := ids(a); !slices.Equal(got, []string{"a", "chef", "w1", "w2", "b", "c"}) {
 		t.Fatalf("avec l'équipe : ordre %v", got)
 	}
-	if a.crowd != a.teamCrowd || a.W < w || a.n != 6 {
-		t.Fatalf("avec l'équipe : écart %d (attendu %d), fenêtre %d px (avant %d), %d emplacements", a.crowd.slot, a.teamCrowd.slot, a.W, w, a.n)
+	if a.crowd != a.crowds[1] || a.W < w || a.n != 6 {
+		t.Fatalf("avec l'équipe : écart %d (attendu %d), fenêtre %d px (avant %d), %d emplacements", a.crowd.slot, a.crowds[1].slot, a.W, w, a.n)
 	}
 
 	// le chef part : ses ouvriers gardent leur équipe et leur place
@@ -100,8 +100,8 @@ func TestTeamsGroupOnTheIsland(t *testing.T) {
 	t3 := t2.Add(5 * time.Second)
 	a.update(t2)
 	a.update(t3)
-	if len(a.teams.Teams()) != 0 || a.crowd != a.baseCrowd {
-		t.Fatalf("équipe vide : %d équipes, écart %d (attendu %d)", len(a.teams.Teams()), a.crowd.slot, a.baseCrowd.slot)
+	if len(a.teams.Teams()) != 0 || a.crowd != a.crowds[0] {
+		t.Fatalf("équipe vide : %d équipes, écart %d (attendu %d)", len(a.teams.Teams()), a.crowd.slot, a.crowds[0].slot)
 	}
 	if got := ids(a); !slices.Equal(got, []string{"a", "b", "c"}) {
 		t.Fatalf("après l'équipe : ordre %v", got)

@@ -1,8 +1,11 @@
 // dirt-tex dessine la texture de terre du fond de la fenêtre de réglages
-// (assets/ui/dirt.png) : 32×32 pixels d'art qui se raccordent sur leurs quatre bords,
+// (assets/ui/dirt.png) : 128×128 pixels d'art qui se raccordent sur leurs quatre bords,
 // dans la palette de la terre de l'île (assets/terrain), plus un reflet pour les
 // cailloux. La fenêtre l'agrandit et la floute (cmd/peons/backdrop.go) : ce qui
-// compte ici, ce sont les taches de couleur et les cailloux, pas le détail au pixel.
+// compte ici, ce sont les taches de couleur, pas le détail au pixel. Grande et sans
+// repère marqué (plaques douces sur trois échelles, cailloux et mouchetures rares) :
+// la répétition ne se voit pas (15/12/2026 ; avant, 32×32, son motif se répétait
+// cinq fois sur la largeur de la fenêtre).
 //
 //	go run ./tools/dirt-tex            # réécrit assets/ui/dirt.png
 //	go run ./tools/dirt-tex autre.png  # ailleurs
@@ -16,7 +19,7 @@ import (
 	"os"
 )
 
-const size = 32 // côté de la texture, en pixels d'art
+const size = 128 // côté de la texture, en pixels d'art
 
 // la terre de l'île, du plus clair au plus sombre, et le reflet des cailloux
 var (
@@ -48,37 +51,38 @@ func main() {
 // render dessine la texture ; toujours la même (graine fixe).
 func render() *image.NRGBA {
 	rng := rand.New(rand.NewSource(11))
-	coarse, fine := noise(rng, 4), noise(rng, 8)
+	coarse, mid8, fine := noise(rng, 4), noise(rng, 8), noise(rng, 16)
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	set := func(x, y int, c color.NRGBA) { img.SetNRGBA(wrap(x), wrap(y), c) }
 
-	// le fond : des plaques plus ou moins sombres, avec un peu de grain
+	// le fond : des plaques plus ou moins sombres sur trois échelles, avec un peu de grain ;
+	// les extrêmes (très sombre, clair) plus rares que les tons du milieu
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
-			v := 0.65*coarse(x, y) + 0.35*fine(x, y) + (rng.Float64()-0.5)*0.14
+			v := 0.45*coarse(x, y) + 0.35*mid8(x, y) + 0.20*fine(x, y) + (rng.Float64()-0.5)*0.12
 			c := light
 			switch {
-			case v < 0.32:
+			case v < 0.34:
 				c = dark
 			case v < 0.48:
 				c = deep
-			case v < 0.66:
+			case v < 0.64:
 				c = mid
 			}
 			set(x, y, c)
 		}
 	}
-	// des mouchetures isolées, claires ou sombres
-	for range 28 {
+	// quelques mouchetures isolées, claires ou sombres
+	for range 40 {
 		c := dark
 		if rng.Intn(2) == 0 {
 			c = light
 		}
 		set(rng.Intn(size), rng.Intn(size), c)
 	}
-	// des cailloux : 2 à 3 pixels de large, 1 à 2 de haut, un reflet en haut à
+	// de rares cailloux : 2 à 3 pixels de large, 1 à 2 de haut, un reflet en haut à
 	// gauche et une ombre dessous ; ceux du bord débordent de l'autre côté
-	for range 7 {
+	for range 6 {
 		x, y := rng.Intn(size), rng.Intn(size)
 		w, h := 2+rng.Intn(2), 1+rng.Intn(2)
 		for dy := range h {

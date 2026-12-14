@@ -34,6 +34,9 @@ type Prefs struct {
 	HideIsland bool `json:"hide_island,omitempty"`
 	// DetailFolded : le panneau « Détail » des réglages est replié à son titre.
 	DetailFolded bool `json:"detail_folded,omitempty"`
+	// AutoHat : chaque nouvelle session reçoit un chapeau, sans doublon tant qu'il en reste
+	// de libres.
+	AutoHat bool `json:"auto_hat,omitempty"`
 }
 
 func path() (string, error) {

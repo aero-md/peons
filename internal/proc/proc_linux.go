@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -78,3 +79,6 @@ func stat(pid uint32) (comm string, ppid uint32, start int64, ok bool) {
 
 // Focus : pas de prise en charge hors Windows.
 func Focus(pid uint32, title string) bool { return false }
+
+// KillTree : pas de prise en charge hors Windows.
+func KillTree(pid uint32, started int64) error { return errors.ErrUnsupported }

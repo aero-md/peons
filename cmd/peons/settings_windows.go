@@ -15,25 +15,21 @@ import (
 )
 
 const (
-	// WS_OVERLAPPEDWINDOW sans WS_MAXIMIZEBOX : agrandir ferait aussi varier la largeur
-	wsOverlappedWindow = 0x00CE0000
+	wsSysMenu     = 0x00080000 // le menu de la fenêtre dans la barre des tâches (Fermer)
+	wsMinimizeBox = 0x00020000 // un clic sur son bouton de la barre des tâches la réduit
+	wsExAppWindow = 0x00040000 // un bouton dans la barre des tâches
 
-	// résultats de WM_NCHITTEST sur les bords et les coins
-	htBorder      = 5
-	htLeft        = 10
-	htRight       = 11
-	htTop         = 12
-	htTopLeft     = 13
-	htTopRight    = 14
-	htBottom      = 15
-	htBottomLeft  = 16
-	htBottomRight = 17
+	// résultats de WM_NCHITTEST
+	htClient  = 1
+	htCaption = 2
+	htBottom  = 15
 
 	wmGetMinMaxInfo  = 0x0024
 	wmKeyDown        = 0x0100
 	wmMouseWheel     = 0x020A
 	wmCaptureChanged = 0x0215
 	vkEscape         = 0x1B
+	settingsGrip     = 5 // pixels d'art du bas de la fenêtre qui la redimensionnent
 
 	swShow    = 5
 	swRestore = 9
@@ -41,22 +37,10 @@ const (
 	iconSmall = 0
 	iconBig   = 1
 
-	srcCopy = 0x00CC0020
-
 	hwndNoTopmost = ^uintptr(1) // (HWND)-2
 )
 
 var settingsProc = windows.NewCallback(settingsWndProc)
-
-// paintStruct : PAINTSTRUCT.
-type paintStruct struct {
-	hdc       uintptr
-	erase     int32
-	paint     winRect
-	restore   int32
-	incUpdate int32
-	reserved  [32]byte
-}
 
 // minMaxInfo : MINMAXINFO.
 type minMaxInfo struct {
@@ -82,12 +66,6 @@ func (a *app) openSettings() {
 	} else {
 		logf("réglages : clawd des glissières : %v", err)
 	}
-	if tex, err := avatar.LoadImage(assets.FS, "ui/dirt.png"); err == nil {
-		m := dirtScale * s.k
-		s.backdrop = toCanvas(blurTile(tex, m, dirtBlur*float64(m)), 1)
-	} else {
-		logf("réglages : texture de terre : %v", err)
-	}
 	s.W = s.p(setW)
 	// sous l'overlay, comme le panneau de l'ancienne app (ou là où il apparaîtra si caché)
 	x, y := a.centerX-s.W/2, a.top+10
@@ -104,9 +82,8 @@ func (a *app) openSettings() {
 		x = max(work.Min.X, min(x, work.Max.X-s.W))
 		y = max(work.Min.Y, min(y, work.Max.Y-s.H))
 	}
-	// la taille voulue est celle de la zone cliente : la fenêtre est plus grande de ses bordures
-	dpi := uintptr(96 * scale)
-	frame := s.frame(s.W, s.H, dpi)
+	// une fenêtre superposée sans cadre, comme l'étiquette : l'image est toute la fenêtre
+	// (son en-tête sert de barre de titre, son bord bas se tire pour la redimensionner)
 	inst, _, _ := procGetModuleHandle.Call(0)
 	class, _ := windows.UTF16PtrFromString("peonsSettings")
 	if !registerSettingsClass(inst, class) {
@@ -115,14 +92,20 @@ func (a *app) openSettings() {
 		return
 	}
 	title, _ := windows.UTF16PtrFromString("peons — réglages")
-	hwnd, _, err := procCreateWindow.Call(0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(title)), wsOverlappedWindow,
-		uintptr(int32(x+frame.Min.X)), uintptr(int32(y+frame.Min.Y)), uintptr(frame.Dx()), uintptr(frame.Dy()), 0, 0, inst, 0)
+	hwnd, _, err := procCreateWindow.Call(wsExLayered|wsExAppWindow, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(title)),
+		wsPopup|wsSysMenu|wsMinimizeBox, uintptr(int32(x)), uintptr(int32(y)), uintptr(s.W), uintptr(s.H), 0, 0, inst, 0)
 	if hwnd == 0 {
 		logf("réglages : fenêtre : %v", err)
 		s.closeFaces()
 		return
 	}
 	s.hwnd = hwnd
+	if tex, err := avatar.LoadImage(assets.FS, "ui/dirt.png"); err == nil { // le fond : la terre floue
+		m := dirtScale * s.k
+		s.backdrop = toCanvas(blurTile(tex, m, dirtBlur*float64(m)), 1)
+	} else {
+		logf("réglages : texture de terre : %v", err)
+	}
 	a.set = s // avant l'affichage : la fenêtre reçoit tout de suite ses premiers messages
 	if clawd != nil {
 		if s.icon = iconFromImage(clawd); s.icon != 0 {
@@ -152,14 +135,6 @@ func registerSettingsClass(inst uintptr, name *uint16) bool {
 	return true
 }
 
-// frame donne le rectangle de la fenêtre entière, relatif au coin haut-gauche de sa
-// zone cliente, pour une zone cliente de w×h.
-func (s *settings) frame(w, h int, dpi uintptr) image.Rectangle {
-	rc := winRect{0, 0, int32(w), int32(h)}
-	procAdjustWindowRect.Call(uintptr(unsafe.Pointer(&rc)), wsOverlappedWindow, 0, 0, dpi)
-	return rc.rect()
-}
-
 // raise montre la fenêtre devant les autres. Passer un instant « toujours au-dessus »
 // la place devant les fenêtres ordinaires même si Windows refuse de lui donner le
 // focus ; sinon elle peut s'ouvrir derrière l'application active.
@@ -175,17 +150,16 @@ func (s *settings) raise() {
 	procSetForegroundWindow.Call(s.hwnd)
 }
 
-// present recopie l'image dans la fenêtre.
+// present donne l'image à la fenêtre superposée (BGRA prémultiplié, alpha par pixel),
+// à sa place, à sa taille.
 func (s *settings) present() {
 	if s.dib.memDC == 0 {
 		return
 	}
-	dc, _, _ := procGetDC.Call(s.hwnd)
-	if dc == 0 {
-		return
-	}
-	procBitBlt.Call(dc, 0, 0, uintptr(s.dib.w), uintptr(s.dib.h), s.dib.memDC, 0, 0, srcCopy)
-	procReleaseDC.Call(s.hwnd, dc)
+	sz, src := winSize{int32(s.dib.w), int32(s.dib.h)}, winPoint{}
+	blend := blendFunction{op: 0, alpha: 255, format: 1}
+	procUpdateLayered.Call(s.hwnd, 0, 0, uintptr(unsafe.Pointer(&sz)), s.dib.memDC,
+		uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), ulwAlpha)
 }
 
 // loadFaces crée la police de chaque style : une face par corps, partagée par les
@@ -258,32 +232,26 @@ func settingsWndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 			return 1
 		case wmGetMinMaxInfo: // largeur figée, seule la hauteur varie
 			info := (*minMaxInfo)(*(*unsafe.Pointer)(unsafe.Pointer(&lparam)))
-			f := s.frame(s.p(setW), s.p(160), uintptr(96*s.scale))
-			info.minTrack = winPoint{int32(f.Dx()), int32(f.Dy())}
-			info.maxTrack.x = int32(f.Dx())
+			info.minTrack = winPoint{int32(s.p(setW)), int32(s.p(160))}
+			info.maxTrack.x = int32(s.p(setW))
 			return 0
-		case wmNcHitTest: // pas de poignée latérale : plus de flèche sur les bords gauche et droit
-			r, _, _ := procDefWindowProc.Call(hwnd, msg, wparam, lparam)
-			switch r {
-			case htLeft, htRight:
-				return htBorder
-			case htTopLeft, htTopRight:
-				return htTop
-			case htBottomLeft, htBottomRight:
+		case wmNcHitTest:
+			// sans cadre : l'en-tête (hors croix) déplace la fenêtre, le bas la redimensionne
+			var wr winRect
+			procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
+			pt := image.Pt(int(int16(lparam))-int(wr.left), int(int16(lparam>>16))-int(wr.top))
+			switch {
+			case pt.Y >= int(wr.bottom-wr.top)-s.p(settingsGrip):
 				return htBottom
+			case pt.Y < s.headerH() && !pt.In(s.closeRect()):
+				return htCaption
 			}
-			return r
+			return htClient
 		case wmSize:
 			if w, h := int(lparam&0xFFFF), int(lparam>>16&0xFFFF); w > 0 && h > 0 {
 				s.W, s.H = w, h
 				s.draw(time.Now()) // la boucle est suspendue pendant qu'on tire sur un bord
 			}
-			return 0
-		case wmPaint:
-			var ps paintStruct
-			procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
-			s.present()
-			procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 			return 0
 		case wmMouseMove:
 			s.pointerMoved(int(int16(lparam)), int(int16(lparam>>16)))

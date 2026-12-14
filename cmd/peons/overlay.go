@@ -5,6 +5,7 @@ import (
 	"image"
 	"slices"
 	"sync"
+	"time"
 
 	"peons/internal/avatar"
 )
@@ -76,24 +77,28 @@ func (a *app) drainPointers() {
 }
 
 // pointer traite une entrée souris : glisser pour déplacer, clic pour choisir un
-// bonhomme, double-clic pour ouvrir les réglages.
+// bonhomme, double-clic pour ouvrir les réglages, clic droit pour son menu (menu.go).
 func (a *app) pointer(p pointer) {
 	switch p.kind {
 	case pointerHover:
 		a.hover(p.x, p.y)
 	case pointerLeave:
-		a.hideTip()
+		if a.menu == nil { // menu ouvert : l'étiquette reste avec lui
+			a.hideTip()
+		}
 	case pointerDown:
-		a.hideTip() // pas d'étiquette pendant un clic ou un glisser
+		a.clickAt = time.Time{} // un nouvel appui : le clic d'avant n'était pas seul (double-clic)
+		if p.right {            // le menu du clawd visé ; son étiquette reste, sans clignoter
+			a.openMenu(p.x, p.y, p.gx, p.gy, time.Now())
+			return
+		}
+		a.closeMenu() // un clic sur l'île ferme le menu ouvert
+		a.hideTip()   // pas d'étiquette pendant un clic ou un glisser
 		if opt.trace {
 			fmt.Printf("clic bouton %v, %d fois, en (%.0f,%.0f)\n", map[bool]string{false: "gauche", true: "droit"}[p.right], p.clicks, p.x, p.y)
 		}
 		if p.middle {
 			a.dismiss(p.x, p.y)
-			return
-		}
-		if p.right {
-			a.click(p.x, p.y, true)
 			return
 		}
 		if p.clicks >= 2 { // double-clic : les réglages, sur le bonhomme visé s'il y en a un
@@ -136,9 +141,25 @@ func (a *app) pointer(p pointer) {
 			a.prefs.CenterX, a.prefs.Top, a.prefs.Placed = a.centerX, a.top, true
 			a.savePrefs()
 		} else {
-			a.click(p.x, p.y, false)
+			// un clic simple ? On attend le délai du double-clic avant de mettre le terminal
+			// au premier plan : un double-clic n'ouvre que les réglages (voir pendingClick)
+			a.clickAt, a.clickPt = time.Now().Add(doubleClickTime()), [2]float32{p.x, p.y}
 		}
 	}
+}
+
+// pendingClick : le clic simple en attente part une fois passé le délai du double-clic
+// sans second appui. Rend le prochain réveil (zéro : rien en attente).
+func (a *app) pendingClick(now time.Time) time.Time {
+	if a.clickAt.IsZero() {
+		return time.Time{}
+	}
+	if now.Before(a.clickAt) {
+		return a.clickAt
+	}
+	a.clickAt = time.Time{}
+	a.click(a.clickPt[0], a.clickPt[1])
+	return time.Time{}
 }
 
 // render dessine l'overlay et note, pour chaque bonhomme, ce qui vient d'être dessiné.

@@ -26,6 +26,7 @@ var (
 	procSetWindowPos        = user32.NewProc("SetWindowPos")
 	procIsIconic            = user32.NewProc("IsIconic")
 	procGetClientRect       = user32.NewProc("GetClientRect")
+	procGetWindowRect       = user32.NewProc("GetWindowRect")
 	procAdjustWindowRect    = user32.NewProc("AdjustWindowRectExForDpi")
 	procSendMessage         = user32.NewProc("SendMessageW")
 	procPostMessage         = user32.NewProc("PostMessageW")

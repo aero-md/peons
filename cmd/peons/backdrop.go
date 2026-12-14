@@ -12,7 +12,7 @@ import (
 
 const (
 	dirtScale = 3   // pixels d'art des réglages par pixel de la texture : la terre à l'échelle des clawd par défaut
-	dirtBlur  = 1.4 // flou, en pixels de la texture (écart type)
+	dirtBlur  = 1.8 // flou, en pixels de la texture (écart type)
 )
 
 // blurTile agrandit tex m fois (au plus proche voisin) puis la floute d'un écart type

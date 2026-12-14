@@ -84,6 +84,12 @@ func same(t *testing.T, name string, got, want []string) {
 
 func dressed(t *testing.T, c *avatar.Character, s *Set, body string, frame int, col team.Color, chief bool) ([]avatar.Sprite, int) {
 	t.Helper()
+	return wearing(t, c, s, body, frame, Outfit{InTeam: true, Team: col, Chief: chief})
+}
+
+// wearing : la pose habillée d'une tenue quelconque (équipe, chapeau).
+func wearing(t *testing.T, c *avatar.Character, s *Set, body string, frame int, o Outfit) ([]avatar.Sprite, int) {
+	t.Helper()
 	p := c.At(body, 0)
 	p.Body = frame
 	for i := range p.FX {
@@ -97,7 +103,7 @@ func dressed(t *testing.T, c *avatar.Character, s *Set, body string, frame int, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s.Dress(body, frame, ls, col, chief)
+	return s.Dress(body, frame, ls, o)
 }
 
 // La pioche debout est celle de l'exemple retouché (île du fer, 04/12/2026), avec la
@@ -229,7 +235,7 @@ func TestRecolor(t *testing.T) {
 		}
 	}
 	for col, k := range s.kits {
-		if lampPixels(k.Helmet) != 2 || lampPixels(k.Side) != 2 {
+		if lampPixels(k.Helmet.Head.Image) != 2 || lampPixels(k.Helmet.Mining.Image) != 2 {
 			t.Errorf("%v : la lampe du casque doit garder ses 2 pixels", col)
 		}
 	}
@@ -261,11 +267,13 @@ func lampX2(l avatar.Sprite) int {
 	return sum / max(n, 1)
 }
 
-// Le chef : casque sur la tête (le bord sur la rangée du haut de la tête), de 3/4 au
-// minage avec la lampe au-dessus des yeux, posé au sol (3/4) au compactage et au sommeil.
+// Le chef : casque sur la tête (le bord sur la rangée du haut de la tête, centré sur les
+// yeux), de 3/4 au minage avec la lampe au-dessus des yeux, posé au sol (3/4) au
+// compactage et au sommeil.
 func TestChiefHelmet(t *testing.T) {
 	c, s := load(t)
 	k := s.Kit(team.Netherite)
+	helmet, side, ground := k.Helmet.Head.Image, k.Helmet.Mining.Image, k.Helmet.Ground.Image
 	find := func(ls []avatar.Sprite, img *image.NRGBA) (avatar.Sprite, bool) {
 		for _, l := range ls {
 			if l.Image == img {
@@ -280,18 +288,21 @@ func TestChiefHelmet(t *testing.T) {
 			h := fr.Image.Rect.Dy()
 			switch body {
 			case "compacting", "sleeping", "bench":
-				g, ok := find(ls, k.Ground)
-				if !ok || ls[len(ls)-1].Image != k.Ground {
+				g, ok := find(ls, ground)
+				if !ok || ls[len(ls)-1].Image != ground {
 					t.Fatalf("%s : casque au sol absent ou pas devant", body)
 				}
 				if bottom := g.At.Y + g.Image.Rect.Dy() - 1; bottom != h {
 					t.Errorf("%s : bas du casque au sol en %d, attendu la rangée sous les pieds %d", body, bottom, h)
 				}
-				if _, on := find(ls, k.Helmet); on {
+				if want := groundHat[body] - ground.Rect.Dx()/2; g.At.X != want {
+					t.Errorf("%s : casque au sol en x %d, attendu %d (validé le 05/12)", body, g.At.X, want)
+				}
+				if _, on := find(ls, helmet); on {
 					t.Errorf("%s : casque à la fois sur la tête et au sol", body)
 				}
 			case "mining":
-				l, ok := find(ls[:fx], k.Side)
+				l, ok := find(ls[:fx], side)
 				if !ok {
 					t.Fatalf("mining %d : pas de casque de 3/4", f)
 				}
@@ -302,12 +313,16 @@ func TestChiefHelmet(t *testing.T) {
 					t.Errorf("mining %d : bord du casque en %d, haut de la tête en %d", f, bottom, s.headTop(fr.Image))
 				}
 			default:
-				l, ok := find(ls[:fx], k.Helmet)
+				l, ok := find(ls[:fx], helmet)
 				if !ok {
 					t.Fatalf("%s %d : pas de casque", body, f)
 				}
 				if bottom := l.At.Y + l.Image.Rect.Dy() - 1; bottom != s.headTop(fr.Image) {
 					t.Errorf("%s %d : bord du casque en %d, haut de la tête en %d", body, f, bottom, s.headTop(fr.Image))
+				}
+				// x 10..21 au repos comme en alerte (le décalage d'1 px en alerte est retiré le 14/12)
+				if l.At.X != 10 {
+					t.Errorf("%s %d : casque en x %d, attendu 10 (centré sur les yeux)", body, f, l.At.X)
 				}
 			}
 		}
@@ -327,13 +342,13 @@ func TestWorkerHasNoHelmetAndUnknownColorIsPlain(t *testing.T) {
 	ls, _ := dressed(t, c, s, "normal", 0, team.Cuivre, false)
 	k := s.Kit(team.Cuivre)
 	for _, l := range ls {
-		if l.Image == k.Helmet || l.Image == k.Side || l.Image == k.Ground {
+		if l.Image == k.Helmet.Head.Image || l.Image == k.Helmet.Mining.Image || l.Image == k.Helmet.Ground.Image {
 			t.Fatal("un ouvrier ne porte pas de casque")
 		}
 	}
 	p := c.At("mining", 0)
 	plain, _ := c.Layers("mining", p, "neutral")
-	got, fx := s.Dress("mining", 0, plain, team.Color(99), true)
+	got, fx := s.Dress("mining", 0, plain, Outfit{InTeam: true, Team: team.Color(99), Chief: true})
 	if fmt.Sprint(got) != fmt.Sprint(plain) || fx != len(plain)-len(c.Bodies["mining"].FX) {
 		t.Fatal("une couleur inconnue doit laisser les calques tels quels")
 	}
@@ -343,22 +358,26 @@ func TestWorkerHasNoHelmetAndUnknownColorIsPlain(t *testing.T) {
 // roche (un instant) : l'écart reste au plus près, au-dessus de celui sans équipe.
 func TestSpacingWithEquipment(t *testing.T) {
 	c, s := load(t)
-	plain, with := c.Spacing(), s.Spacing()
-	strict := avatar.Gap(append(c.Drawn(false), s.Extras()...), append(c.Drawn(false), s.Extras()...))
-	if with < plain || with > strict {
-		t.Fatalf("écart en équipe %d, hors de [%d sans équipe, %d sans aucun contact]", with, plain, strict)
-	}
-	// sans contact avec ce qui dure (corps, roche posée, bulle, panneau…)
-	steady := append(c.Drawn(true), s.Extras()...)
-	if g := avatar.Gap(steady, steady); g > with {
-		t.Fatalf("à %d, l'équipement touche ce qui dure (il faudrait %d)", with, g)
-	}
-	t.Logf("écart : %d sans équipe, %d avec (%d sans aucun contact)", plain, with, strict)
-	if r := c.ReachWith(s.Extras()); r.Min.X > -3 {
-		t.Errorf("la pioche posée dépasse à x = -3 : reach %v", r)
-	}
-	// le casque ne monte pas au-dessus de ce que la fenêtre garde (piston, bulle…)
-	if r := c.ReachWith(s.Extras()); -r.Min.Y > c.Height() {
-		t.Errorf("le casque monte à %d px, la fenêtre en garde %d", -r.Min.Y, c.Height())
+	plain := c.Spacing()
+	for _, cfg := range [][2]bool{{true, false}, {false, true}, {true, true}} {
+		extras := s.Extras(cfg[0], cfg[1])
+		with := s.Spacing(cfg[0], cfg[1])
+		strict := avatar.Gap(append(c.Drawn(false), extras...), append(c.Drawn(false), extras...))
+		if with < plain || with > strict {
+			t.Fatalf("%v : écart %d, hors de [%d sans équipement, %d sans aucun contact]", cfg, with, plain, strict)
+		}
+		// sans contact avec ce qui dure (corps, roche posée, bulle, panneau…)
+		steady := append(c.Drawn(true), extras...)
+		if g := avatar.Gap(steady, steady); g > with {
+			t.Fatalf("%v : à %d, l'équipement touche ce qui dure (il faudrait %d)", cfg, with, g)
+		}
+		t.Logf("équipes %v, chapeaux %v : écart %d (%d sans équipement, %d sans aucun contact)", cfg[0], cfg[1], with, plain, strict)
+		if r := c.ReachWith(extras); cfg[0] && r.Min.X > -3 {
+			t.Errorf("la pioche posée dépasse à x = -3 : reach %v", r)
+		}
+		// casque et chapeaux ne montent pas au-dessus de ce que la fenêtre garde (piston, bulle…)
+		if r := c.ReachWith(extras); -r.Min.Y > c.Height() {
+			t.Errorf("%v : l'équipement monte à %d px, la fenêtre en garde %d", cfg, -r.Min.Y, c.Height())
+		}
 	}
 }

@@ -65,7 +65,7 @@ func TestMaxShownFits(t *testing.T) {
 		t.Errorf("le Store suit %d sessions, moins que les %d bonhommes affichables", session.MaxSessions, maxShown)
 	}
 	a := teamApp(t)
-	for _, c := range []crowd{a.crowd, a.teamCrowd} {
+	for _, c := range append([]crowd{a.crowd}, a.crowds[:]...) {
 		if need := a.terr.SectionsFor(c.span(maxShown) + 2*a.terr.Guard); need > maxSections {
 			t.Errorf("écart de %d px : %d bonhommes demandent %d sections, maxSections = %d", c.slot, maxShown, need, maxSections)
 		}

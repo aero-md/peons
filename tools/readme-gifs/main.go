@@ -116,7 +116,7 @@ func load() *world {
 	w.slot, w.reach = w.char.Spacing(), w.char.Reach()
 	w.kit, err = equip.Load(assets.FS, w.char)
 	must(err)
-	w.teamSlot, w.teamReach = w.kit.Spacing(), w.char.ReachWith(w.kit.Extras())
+	w.teamSlot, w.teamReach = w.kit.Spacing(true, false), w.char.ReachWith(w.kit.Extras(true, false))
 	ls, err := w.char.Layers("normal", w.char.At("normal", 0), "neutral")
 	must(err)
 	w.bodyTop = ls[0].Image.Bounds().Dy()
@@ -306,7 +306,7 @@ func (c *canvas) dressedLayers(dst *image.NRGBA, i int, body, emotion string, el
 	if err != nil {
 		panic(err)
 	}
-	ls, _ = c.wd.kit.Dress(body, p.Body, ls, cr.color, cr.chief)
+	ls, _ = c.wd.kit.Dress(body, p.Body, ls, equip.Outfit{InTeam: true, Team: cr.color, Chief: cr.chief})
 	x0, y0 := c.slotX(i), c.ground-ls[0].Image.Bounds().Dy()
 	for _, l := range ls {
 		draw.Draw(dst, l.Image.Bounds().Add(image.Pt(x0+l.At.X, y0+l.At.Y)), l.Image, image.Point{}, draw.Over)

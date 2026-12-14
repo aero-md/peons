@@ -56,6 +56,8 @@ var opt struct {
 	teams      bool   // démo : deux équipes et un clawd hors équipe
 	team       string // -pin : le bonhomme est d'une équipe de cette couleur (or, fer…)
 	chief      bool   // -pin -team : il en est le chef (casque)
+	hat        string // -pin : le bonhomme porte ce chapeau (sombrero, couronne…)
+	hats       bool   // démo : un clawd par chapeau
 }
 
 const (
@@ -126,8 +128,8 @@ type view struct {
 	dying   time.Time
 	heir    *session.Session // la session qui lui succède dans le même processus (/resume, /clear) : elle prend sa place quand il a fini de se désagréger
 	dust    *snap.Snap       // nil : rien à désagréger, il part aussitôt
-	dustAt  time.Duration // où en est la désagrégation, au dernier update
-	dustBuf *image.NRGBA  // où elle est dessinée : la fenêtre, en pixels d'art
+	dustAt  time.Duration    // où en est la désagrégation, au dernier update
+	dustBuf *image.NRGBA     // où elle est dessinée : la fenêtre, en pixels d'art
 
 	// born : l'instant où sa session est apparue. Un portail s'ouvre et le clawd en
 	// tombe, en position neutre, avant de prendre sa place. Zéro : il est installé.
@@ -149,17 +151,26 @@ type app struct {
 	picks     []int // variante de chaque section centrale : tirée une fois, pour que l'île ne change pas d'aspect quand elle grandit
 
 	// teams : les équipes (chef + ouvriers) ; hors équipe, apparence classique. equip :
-	// leur équipement (pioche, casque). Tant qu'une équipe existe, les bonhommes prennent
-	// l'écart teamCrowd (la pioche tenue dépasse à gauche), sinon baseCrowd.
-	teams                *team.Registry
-	equip                *equip.Set
-	baseCrowd, teamCrowd crowd
-	teamSig              string            // dernier état des équipes dessiné et sauvé (voir syncTeams)
-	teamSeen             map[string]bool   // membres vus vivants depuis le lancement
-	teamsLoaded          time.Time         // reprise de la sauvegarde : les membres jamais revus ont teamGrace
-	teamsFile            string            // la sauvegarde des équipes ; vide : pas de sauvegarde (démo, tests)
-	queries              chan query        // requêtes IPC (serveur MCP d'un chef), traitées par la boucle
-	workerNames          map[string]string // session → nom d'ouvrier (PEONS_TEAM), pour le chef
+	// leur équipement (pioche, casque) et les chapeaux. Les bonhommes prennent l'écart de
+	// l'équipement porté (crowds, voir syncCrowd : la pioche tenue dépasse à gauche).
+	teams       *team.Registry
+	equip       *equip.Set
+	crowds      [4]crowd          // par crowdKey : rien, équipes, chapeaux, les deux
+	teamSig     string            // dernier état des équipes dessiné et sauvé (voir syncTeams)
+	teamSeen    map[string]bool   // membres vus vivants depuis le lancement
+	teamsLoaded time.Time         // reprise de la sauvegarde : les membres (et chapeaux) jamais revus ont teamGrace
+	teamsFile   string            // la sauvegarde des équipes ; vide : pas de sauvegarde (démo, tests)
+	queries     chan query        // requêtes IPC (serveur MCP d'un chef), traitées par la boucle
+	workerNames map[string]string // session → nom d'ouvrier (PEONS_TEAM), pour le chef
+
+	// hats : le chapeau de chaque session (hats.go), choisi par le menu du clic droit.
+	hats     map[string]string
+	hatSeen  map[string]bool  // sessions à chapeau vues vivantes depuis le lancement
+	hatSeq   map[string]int64 // rang de l'attribution du chapeau de chaque session (pickHat)
+	hatNext  int64            // dernier rang donné
+	hatsFile string           // la sauvegarde des chapeaux ; vide : pas de sauvegarde (démo, tests)
+	menu     *ctxMenu         // le menu du clic droit ouvert, nil sinon (menu.go)
+	menuWin  [2]menuWindow    // ses fenêtres : le menu et le sous-menu des chapeaux
 
 	store    session.Store
 	views    []*view
@@ -189,6 +200,10 @@ type app struct {
 	tip     tooltip   // l'étiquette de survol
 	tipView *view     // le bonhomme pointé, nil si l'étiquette est cachée
 	tipAt   time.Time // prochain rafraîchissement de l'étiquette (durées)
+	// clickAt : un clic simple attend jusque-là d'être sûr que ce n'est pas un double-clic
+	// (zéro : rien en attente) ; clickPt : où, dans la fenêtre.
+	clickAt time.Time
+	clickPt [2]float32
 	renders int
 	start   time.Time
 }
@@ -223,10 +238,12 @@ func runApp() {
 	fs.StringVar(&opt.pin, "pin", "", "montre un seul bonhomme figé dans ce corps (normal, alert, sleeping, bench, mining, compacting), pour vérifier les sprites ; implique -demo")
 	fs.BoolVar(&opt.resume, "resume", false, "un seul bonhomme qui rejoue un /resume en boucle, pour voir les engrenages ; implique -demo")
 	fs.BoolVar(&opt.clear, "clear", false, "un seul bonhomme qui rejoue un /clear en boucle, pour voir l'explosion ; implique -demo")
-	fs.BoolVar(&opt.demo, "demo", false, "quatre bonhommes de démonstration, avec des sous-agents (clic gauche : travaille, clic droit : attend, clic du milieu : s'en va ; menu de l'icône : faire venir un clawd) ; n'écoute pas les hooks")
+	fs.BoolVar(&opt.demo, "demo", false, "quatre bonhommes de démonstration, avec des sous-agents (clic gauche : travaille, clic droit : son menu, clic du milieu : s'en va ; menu de l'icône : faire venir un clawd) ; n'écoute pas les hooks")
 	fs.BoolVar(&opt.teams, "teams", false, "démo : deux équipes (un chef et ses ouvriers, au matériau de l'équipe) et un clawd hors équipe ; implique -demo")
 	fs.StringVar(&opt.team, "team", "", "avec -pin : le bonhomme est d'une équipe de cette couleur (bois, cuivre, fer, or, netherite, diamant)")
 	fs.BoolVar(&opt.chief, "chief", false, "avec -pin -team : il en est le chef (casque)")
+	fs.StringVar(&opt.hat, "hat", "", "avec -pin : le bonhomme porte ce chapeau (le nom de son dossier dans assets/hats : sombrero, couronne…)")
+	fs.BoolVar(&opt.hats, "hats", false, "démo : un clawd par chapeau, dans des poses variées (repos, minage, attente, compactage) ; implique -demo")
 	fs.BoolVar(&opt.background, "background", false, "lancé par le hook : n'ouvre pas la fenêtre de réglages")
 	fs.Parse(os.Args[1:])
 	explicit := map[string]bool{}
@@ -253,8 +270,7 @@ func runApp() {
 	a := &app{
 		terr:      terr,
 		crowd:     crowdOf(char),
-		baseCrowd: crowdOf(char),
-		teamCrowd: teamCrowdOf(char, kit),
+		crowds:    crowdsOf(char, kit),
 		teams:     team.New(nil),
 		equip:     kit,
 		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
@@ -288,8 +304,11 @@ func runApp() {
 	}
 	a.tipSize = clampTipSize(tip)
 	guiErrors = !opt.trace
-	if opt.pin != "" || opt.resume || opt.clear || opt.teams {
+	if opt.pin != "" || opt.resume || opt.clear || opt.teams || opt.hats {
 		opt.demo = true
+	}
+	if opt.hats || opt.hat != "" { // vérifier les chapeaux, même désactivés (hatsEnabled)
+		hatsEnabled = true
 	}
 	if !opt.demo && ipc.Running() {
 		// une instance tourne déjà : un second lancement à la main rouvre ses réglages
@@ -323,8 +342,10 @@ func runApp() {
 	}
 
 	if !opt.demo {
-		a.teamsFile = teamsPath() // les équipes du lancement précédent
+		a.teamsFile = teamsPath() // les équipes et les chapeaux du lancement précédent
 		a.loadTeams(time.Now())
+		a.hatsFile = hatsPath()
+		a.loadHats()
 		// après la fenêtre principale : un événement qui arrive tout de suite réveille la boucle
 		srv, err := ipc.ListenWith(a.post, a.answer)
 		if err != nil {
@@ -358,6 +379,11 @@ func runApp() {
 	a.loop()
 	a.closeSettings()
 	removeDemoJournals()
+	for _, w := range a.menuWin {
+		if w != nil {
+			w.Destroy()
+		}
+	}
 	a.tip.Destroy()
 	a.ov.Destroy()
 	if a.tray != nil {
@@ -475,6 +501,7 @@ func (a *app) loop() {
 		}
 		a.runActions()
 		a.drainPointers()
+		a.drainMenuInput(now)
 		if a.drain(now) {
 			trimAt = now.Add(trimAfter)
 		}
@@ -494,7 +521,9 @@ func (a *app) loop() {
 				tipWake = a.tipAt
 			}
 		}
-		for _, t := range []time.Time{deadline, nextStats, trimAt, tipWake} {
+		menuWake := a.tickMenu(now)      // menu ouvert : où est la souris ?
+		clickWake := a.pendingClick(now) // un clic simple attend le délai du double-clic
+		for _, t := range []time.Time{deadline, nextStats, trimAt, tipWake, menuWake, clickWake} {
 			if !t.IsZero() && (next.IsZero() || t.Before(next)) {
 				next = t
 			}
@@ -672,6 +701,14 @@ func (a *app) sync(now time.Time) {
 	all = all[max(0, len(all)-maxShown):]
 	a.handoff(all, now)
 	defer a.syncTeams(now) // après les départs : leur désagrégation garde leur équipement
+	// les vraies nouvelles venues (ni /resume ni /clear) : le chapeau automatique, dans
+	// l'ordre d'arrivée, une fois les vues à jour
+	var arrived []string
+	defer func() {
+		for _, id := range arrived {
+			a.autoHat(id)
+		}
+	}()
 	here := func(v *view) bool { return v.dying.IsZero() }
 	if len(all) == len(a.views) && !slices.ContainsFunc(a.views, func(v *view) bool { return !here(v) || !slices.Contains(all, v.sess) }) {
 		return
@@ -701,9 +738,11 @@ func (a *app) sync(now time.Time) {
 			if a.teams != nil { // l'héritier reprendra aussi sa place dans l'équipe
 				a.teams.Relay(views[i].sess.ID, s.ID)
 			}
+			a.relayHat(views[i].sess.ID, s.ID) // et son chapeau
 			continue
 		}
 		views = append(views, a.arrival(s, now))
+		arrived = append(arrived, s.ID)
 	}
 	if slices.Equal(views, a.views) {
 		return
@@ -720,18 +759,20 @@ func (a *app) sync(now time.Time) {
 // (le chef puis ses ouvriers à sa droite), et tant qu'une équipe existe les bonhommes
 // s'écartent juste assez pour que l'équipement ne touche pas le voisin.
 func (a *app) syncTeams(now time.Time) {
-	if a.teams == nil {
-		return
-	}
-	if a.teamSeen == nil {
-		a.teamSeen = map[string]bool{}
-	}
 	alive := make(map[string]bool, len(a.store.Sessions())+len(a.views))
 	for _, s := range a.store.Sessions() {
 		alive[s.ID] = true
 	}
 	for _, v := range a.views { // y compris ceux qui se désagrègent
 		alive[v.sess.ID] = true
+	}
+	a.forgetHats(now, alive) // les chapeaux suivent la même règle que les membres
+	if a.teams == nil {
+		a.syncCrowd()
+		return
+	}
+	if a.teamSeen == nil {
+		a.teamSeen = map[string]bool{}
 	}
 	for _, t := range slices.Clone(a.teams.Teams()) {
 		for _, id := range append([]string{t.Chief}, t.Members...) {
@@ -750,15 +791,7 @@ func (a *app) syncTeams(now time.Time) {
 		a.views = o
 		a.dirty = true
 	}
-	want := a.baseCrowd
-	if len(a.teams.Teams()) > 0 {
-		want = a.teamCrowd
-	}
-	if want != a.crowd && want.slot > 0 {
-		a.crowd = want
-		a.n = -1 // même nombre d'emplacements, autre écart : la fenêtre se refait
-		a.resize(a.slots())
-	}
+	a.syncCrowd()
 	if sig := teamsSig(a.teams); sig != a.teamSig {
 		a.teamSig = sig
 		a.dirty = true
@@ -798,19 +831,18 @@ func teamsSig(r *team.Registry) string {
 	return b.String()
 }
 
-// dress donne les calques de la pose du bonhomme, habillés s'il est d'une équipe, et
-// l'indice du premier effet (les particules des sous-agents s'intercalent là).
+// dress donne les calques de la pose du bonhomme, habillés s'il est d'une équipe ou porte
+// un chapeau, et l'indice du premier effet (les particules des sous-agents s'intercalent
+// là, devant le chapeau).
 func (a *app) dress(v *view) ([]avatar.Sprite, int, error) {
 	body := string(v.look.Body)
 	ls, err := a.char.Layers(body, v.pose, string(v.look.Emotion))
 	if err != nil {
 		return nil, 0, err
 	}
-	if a.teams != nil && a.equip != nil {
-		if t, role, ok := a.teams.Of(v.sess.ID); ok {
-			out, fx := a.equip.Dress(body, v.pose.Body, ls, t.Color, role == team.Chef)
-			return out, fx, nil
-		}
+	if a.equip != nil {
+		out, fx := a.equip.Dress(body, v.pose.Body, ls, a.outfit(v.sess.ID))
+		return out, fx, nil
 	}
 	return ls, len(ls) - len(a.char.Bodies[body].FX), nil
 }
@@ -834,6 +866,7 @@ func (a *app) handoff(all []*session.Session, now time.Time) {
 		if a.teams != nil { // même processus : il garde sa place et son rôle dans l'équipe
 			a.teams.Relay(prev.ID, s.ID)
 		}
+		a.relayHat(prev.ID, s.ID) // et son chapeau
 		v := a.views[i]
 		v.sess = s
 		v.gears, v.gearFrame, v.burst = time.Time{}, nil, nil // une animation en cours cède la place
@@ -1158,10 +1191,17 @@ func (a *app) seedDemo(now time.Time) {
 				a.teams.Leave("chef-absent")
 			}
 		}
+		if opt.hat != "" { // vérifier un chapeau : -hat sombrero
+			a.setHat("pin", opt.hat)
+		}
 		return
 	}
 	if opt.teams {
 		a.seedTeamsDemo(now)
+		return
+	}
+	if opt.hats {
+		a.seedHatsDemo(now)
 		return
 	}
 	if opt.resume || opt.clear { // un seul bonhomme, qui « reprend » (ou « efface ») une session toutes les quelques secondes
@@ -1198,6 +1238,20 @@ func (a *app) seedTeamsDemo(now time.Time) {
 	a.teams.Create("demo-2", "chef-2")
 	a.teams.Join("demo-2", "ouvrier-2a")
 	a.teams.Join("demo-2", "ouvrier-2b")
+}
+
+// seedHatsDemo (-hats) : un clawd par chapeau, les poses en alternance (repos, minage,
+// attente, compactage) ; le clic droit change le chapeau de chacun.
+func (a *app) seedHatsDemo(now time.Time) {
+	if a.equip == nil {
+		return
+	}
+	events := []string{"Stop", "UserPromptSubmit", "PermissionRequest", "PreCompact"}
+	for i, h := range a.equip.Hats() {
+		id := "chapeau-" + h.ID
+		a.store.Apply(session.Event{Session: id, Name: events[i%len(events)], Cwd: "chapeaux", Tool: "Bash", Transcript: demoJournal(20+7*i, h.Name)}, now)
+		a.hatOf()[id] = h.ID
+	}
 }
 
 const (
@@ -1352,26 +1406,20 @@ func (a *app) selectAt(x, y float32) {
 	}
 }
 
-// click : clic simple sur la fenêtre. Un clic gauche choisit le bonhomme (les
-// réglages montrent son détail) et met le terminal de sa session au premier plan. En démo, il le fait travailler puis terminer ;
-// le clic droit le fait attendre une réponse.
-func (a *app) click(x, y float32, right bool) {
+// click : clic gauche simple sur la fenêtre. Il choisit le bonhomme (les réglages
+// montrent son détail) et met le terminal de sa session au premier plan. En démo, il le
+// fait travailler puis terminer. (Le clic droit ouvre son menu : menu.go.)
+func (a *app) click(x, y float32) {
 	v, ok := a.viewAt(x, y)
 	if !ok {
 		return
 	}
 	id := v.sess.ID
-	if !right {
-		a.selected = id
-		if pid := v.sess.PID; pid != 0 { // met son terminal au premier plan, pour la retrouver
-			go proc.Focus(pid, v.sess.Title())
-		}
+	a.selected = id
+	if pid := v.sess.PID; pid != 0 { // met son terminal au premier plan, pour la retrouver
+		go proc.Focus(pid, v.sess.Title())
 	}
 	if !opt.demo {
-		return
-	}
-	if right {
-		a.post(session.Event{Session: id, Name: "PermissionRequest", Tool: "Bash"})
 		return
 	}
 	a.post(session.Event{Session: id, Name: "UserPromptSubmit"})
@@ -1435,8 +1483,8 @@ const (
 	// au-dessus de la tête) ; la fenêtre leur garde la place (voir frameFor).
 	gearBase = 24
 
-	agentStep       = 10 // écart horizontal voulu d'une particule à la suivante (≥ 2 px entre sprites)
-	agentCell       = 7  // largeur et hauteur de la plus grande particule ; les plus petites y sont centrées
+	agentStep = 10 // écart horizontal voulu d'une particule à la suivante (≥ 2 px entre sprites)
+	agentCell = 7  // largeur et hauteur de la plus grande particule ; les plus petites y sont centrées
 )
 
 // agentRows : les rangées de particules au-dessus de la tête, de bas en haut : combien

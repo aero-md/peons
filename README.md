@@ -163,14 +163,26 @@ Passe la souris sur un bonhomme : une petite étiquette (Windows) apparaît avec
 
 Un clic sur un bonhomme met au premier plan le terminal de sa session et le fait clignoter. Dans Windows Terminal, l'onglet est retrouvé par son titre (UI Automation) : c'est une solution bancale, un onglet n'étant relié ni à un PID ni à `WT_SESSION`. Sans correspondance (titre dupliqué, tronqué ou changé à la main), seule la fenêtre passe au premier plan.
 
+Le clic attend le délai du double-clic de Windows (500 ms par défaut) avant d'agir : un double-clic n'ouvre que les réglages, sans faire sauter le terminal au premier plan.
+
+## Un clic droit
+
+Un clic droit sur un bonhomme ouvre son menu, dans le style de l'étiquette (qui reste affichée tant qu'il est ouvert) :
+
+- **Terminer la session** : un premier clic demande confirmation, le second ferme Claude Code et tout ce qu'il a lancé (shells, serveurs MCP, processus en arrière-plan). Le bonhomme part aussitôt. La session reste reprenable avec `/resume` ;
+- **Options** : les réglages, ce bonhomme choisi, sans passer par un clic qui mettrait son terminal au premier plan.
+
+Le menu se ferme quand la souris s'en éloigne, ou au clic sur l'île.
+
 ## Les réglages
 
-Un double-clic sur l'île (ou « Réglages » dans le menu de l'icône de la zone de notification) ouvre une vraie fenêtre de réglages :
+Un double-clic sur l'île (ou « Options » dans le clic droit, ou « Réglages » dans le menu de l'icône de la zone de notification) ouvre une vraie fenêtre de réglages, sur la terre de l'île :
 
-- la taille des clawd (de 1× à 8×, réduite toute seule tant qu'ils ne tiennent pas dans la largeur de l'écran), celle de l'étiquette de survol (de 1× à 4× par quarts, à part) et celle de l'île, qui grandit toute seule avec le nombre de bonhommes (50 affichés au plus), ou que tu peux fixer à la main, ou carrément cacher ;
-- la durée des humeurs : content, neutre, triste ;
-- « toujours afficher », même quand aucune session n'est ouverte (sinon l'île se cache) ;
+- **Affichage** : la taille des clawd (de 1× à 8×, réduite toute seule tant qu'ils ne tiennent pas dans la largeur de l'écran), celle de l'étiquette de survol (de 1× à 4× par quarts, à part), l'île, qui grandit toute seule avec le nombre de bonhommes (50 affichés au plus), ou que tu peux fixer à la main, ou carrément cacher, et « toujours afficher » l'île, même quand aucune session n'est ouverte. Survoler un réglage (ou sa pastille ⓘ) l'explique ;
+- **Comportement** : la durée des humeurs, content, neutre, triste ;
 - la liste des sessions et le détail de celle que tu as choisie.
+
+On la déplace en l'attrapant par son titre, on l'agrandit en tirant son bord bas.
 
 ## Depuis les sources
 

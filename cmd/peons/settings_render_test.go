@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/image/font"
 	"peons/assets"
 	"peons/internal/avatar"
 	"peons/internal/mood"
@@ -53,6 +54,9 @@ func TestSettingsRender(t *testing.T) {
 		s.paint(0)
 
 		for _, o := range s.ops {
+			if o.fixed && (o.r.Dx() >= s.W-2*s.k || o.r.In(s.closeRect())) { // le fond de l'en-tête, le cadre, la croix dans le coin : contre le bord, exprès
+				continue
+			}
 			right := o.r.Max.X
 			if o.kind == opText {
 				right = o.r.Min.X + s.measure(o.text, o.style)
@@ -186,6 +190,217 @@ func TestDetailPanelFolds(t *testing.T) {
 	}
 	if s.build(time.Now()) != open {
 		t.Error("déplié de nouveau, la fenêtre n'a pas retrouvé sa hauteur")
+	}
+}
+
+// Les options expliquées (« Toujours afficher », « Chapeau automatique ») : une pastille
+// « i » juste après le libellé ; survoler le libellé ou la pastille montre la bulle,
+// survoler la case, non. Île cachée : « Taille de l'île automatique », « Sections » et
+// « Toujours afficher » sont grisées et ne répondent plus, leur bulle reste lisible.
+func TestOptionInfo(t *testing.T) {
+	{ // chapeaux désactivés (hatsEnabled) : pas de case « Chapeau automatique »
+		a := testApp(t, prefs.Prefs{})
+		a.ov, a.cfg, a.tipSize = &fakeOverlay{}, mood.DefaultConfig, 1
+		s := &settings{a: a, k: 1}
+		if err := s.loadFaces(); err != nil {
+			t.Fatal(err)
+		}
+		s.W = s.p(setW)
+		s.build(time.Now())
+		for _, o := range s.ops {
+			if o.kind == opText && o.text == "Chapeau automatique" {
+				t.Error("chapeaux désactivés : la case « Chapeau automatique » ne doit pas paraître")
+			}
+		}
+		s.closeFaces()
+	}
+	hatsEnabled = true
+	t.Cleanup(func() { hatsEnabled = false })
+	for _, c := range []struct{ label, info string }{
+		{"Toujours afficher", "Affiche l'île, vide, même sans session."},
+		{"Chapeau automatique", "À son apparition, un clawd a un chapeau aléatoire."},
+	} {
+		a := testApp(t, prefs.Prefs{})
+		a.ov, a.cfg, a.tipSize = &fakeOverlay{}, mood.DefaultConfig, 1
+		s := &settings{a: a, k: 1}
+		if err := s.loadFaces(); err != nil {
+			t.Fatal(err)
+		}
+		s.W = s.p(setW)
+		find := func(text string) (image.Point, bool) {
+			for _, o := range s.ops {
+				if o.kind == opText && o.text == text {
+					return o.r.Min, true
+				}
+			}
+			return image.Point{}, false
+		}
+		bubble := func() bool {
+			_, ok := find(c.info)
+			return ok
+		}
+		s.build(time.Now())
+		label, ok := find(c.label)
+		if !ok {
+			t.Fatalf("%q introuvable", c.label)
+		}
+		lw := s.measure(c.label, styleBody)
+		// la pastille : des pixels pleins juste après le libellé, sur sa ligne
+		mark := image.Pt(label.X+lw+s.p(6)+s.p(4), label.Y+s.p(4))
+		if bubble() {
+			t.Fatalf("%s : pas de bulle sans survol", c.label)
+		}
+		for name, at := range map[string]image.Point{"libellé": label.Add(image.Pt(4, 4)), "pastille": mark} {
+			s.mouse, s.hasMouse = at, true
+			s.build(time.Now())
+			if !bubble() {
+				t.Errorf("%s : survol du %s, la bulle doit paraître", c.label, name)
+			}
+		}
+		// pas de trou entre le libellé et la pastille
+		s.mouse = image.Pt(label.X+lw+s.p(3), label.Y+s.p(4))
+		s.build(time.Now())
+		if !bubble() {
+			t.Errorf("%s : entre le libellé et la pastille, la bulle doit rester", c.label)
+		}
+		// la pastille, centrée sur les capitales du libellé (à un pixel d'art près)
+		var gy0, gy1 int = -1, -1
+		for _, o := range s.ops {
+			if o.kind == opFill && o.r.Min.X >= label.X+lw && o.r.Min.X < label.X+lw+s.p(20) && o.r.Min.Y >= label.Y-s.p(4) && o.r.Max.Y <= label.Y+s.p(20) {
+				if gy0 < 0 || o.r.Min.Y < gy0 {
+					gy0 = o.r.Min.Y
+				}
+				gy1 = max(gy1, o.r.Max.Y)
+			}
+		}
+		caps, _ := font.BoundString(s.faces[styleBody], "H")
+		base := label.Y + s.faces[styleBody].Metrics().Ascent.Ceil()
+		if d := (gy0 + gy1) - (2*base + caps.Min.Y.Round() + caps.Max.Y.Round()); d < -2*s.k || d > 2*s.k {
+			t.Errorf("%s : pastille en %d..%d, les capitales en %d..%d", c.label, gy0, gy1, base+caps.Min.Y.Round(), base+caps.Max.Y.Round())
+		}
+		// la bulle colle à la ligne, reste ouverte à son survol, et avale le clic
+		box := s.info.box
+		if box.Empty() || box.Min.Y != s.info.zone.Max.Y {
+			t.Fatalf("%s : bulle %v, ligne %v : elle doit coller dessous", c.label, box, s.info.zone)
+		}
+		s.mouse = image.Pt(box.Max.X-s.p(2), box.Max.Y-s.p(2))
+		s.build(time.Now())
+		if !bubble() {
+			t.Errorf("%s : survolée, la bulle reste ouverte", c.label)
+		}
+		if s.press(s.mouse.X, s.mouse.Y) {
+			t.Errorf("%s : un appui sur la bulle ne prend pas la glissière dessous", c.label)
+		}
+		s.mouse = image.Pt(s.p(setM)+2, label.Y+4) // la case elle-même
+		s.build(time.Now())
+		s.build(time.Now())
+		if bubble() {
+			t.Errorf("%s : survol de la case, pas de bulle", c.label)
+		}
+		if c.label == "Chapeau automatique" {
+			s.mouse = mark
+			h := s.build(time.Now())
+			s.canvas = image.NewRGBA(image.Rect(0, 0, s.W, h))
+			s.H = h
+			s.paint(0)
+			savePreview(t, s, "settings-info.png")
+		}
+		s.closeFaces()
+	}
+
+	// île cachée : grisées et muettes
+	a := testApp(t, prefs.Prefs{HideIsland: true})
+	a.ov, a.cfg, a.tipSize = &fakeOverlay{}, mood.DefaultConfig, 1
+	s := &settings{a: a, k: 1}
+	if err := s.loadFaces(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.closeFaces()
+	s.W = s.p(setW)
+	s.build(time.Now())
+	for _, o := range s.ops {
+		if o.kind != opText {
+			continue
+		}
+		switch o.text {
+		case "Taille de l'île automatique", "Toujours afficher", "Sections de l'île":
+			if o.col != colFaint && o.col != colMuted {
+				t.Errorf("île cachée : %q doit être grisé", o.text)
+			}
+			for _, h := range s.hits {
+				if o.r.Min.Add(image.Pt(2, 2)).In(h.r) {
+					t.Errorf("île cachée : %q ne doit plus répondre", o.text)
+				}
+			}
+		case "Chapeau automatique":
+			if o.col != colText {
+				t.Error("île cachée : « Chapeau automatique » reste actif")
+			}
+		}
+	}
+	h := s.build(time.Now())
+	s.canvas = image.NewRGBA(image.Rect(0, 0, s.W, h))
+	s.H = h
+	s.paint(0)
+	savePreview(t, s, "settings-no-island.png")
+}
+
+// L'en-tête est fixe : défilé, le titre et la croix ne bougent pas et cachent ce qui passe
+// dessous ; un clic dans l'en-tête ne va qu'à la croix, qui ferme. Aucun pixel n'a un alpha
+// nul (la fenêtre est superposée : il laisserait passer le clic à travers elle).
+func TestSettingsHeader(t *testing.T) {
+	a := testApp(t, prefs.Prefs{})
+	a.ov, a.cfg, a.tipSize = &fakeOverlay{}, mood.DefaultConfig, 1
+	s := &settings{a: a, k: 1}
+	if err := s.loadFaces(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.closeFaces()
+	s.W = s.p(setW)
+	full := s.build(time.Now())
+	s.H = full / 2 // la moitié : il faut défiler
+	s.scroll = s.p(100)
+	s.build(time.Now())
+	s.canvas = image.NewRGBA(image.Rect(0, 0, s.W, s.H))
+	s.paint(full - s.H)
+	var title image.Point
+	for _, o := range s.ops {
+		if o.kind == opText && o.text == "Peons" && o.col == colText {
+			if !o.fixed {
+				t.Fatal("le titre doit être fixe")
+			}
+			title = o.r.Min
+		}
+	}
+	if title.Y != s.p(14) {
+		t.Errorf("titre en %v, attendu en haut de la fenêtre malgré le défilement", title)
+	}
+	for i := 3; i < len(s.canvas.Pix); i += 4 {
+		if s.canvas.Pix[i] == 0 {
+			t.Fatal("un pixel transparent laisserait passer le clic")
+		}
+	}
+	savePreview(t, s, "settings-header.png")
+	pendingActions.Store(0)
+	hits := 0
+	for i := range s.hits { // un clic dans l'en-tête ne va pas au contenu caché dessous
+		act := s.hits[i].act
+		s.hits[i].act = func() { hits++; act() }
+	}
+	for y := 0; y < s.headerH(); y += s.k * 3 {
+		for x := 0; x < s.W; x += s.k * 7 {
+			if !image.Pt(x, y).In(s.closeRect()) {
+				s.release(x, y)
+			}
+		}
+	}
+	if hits != 0 || pendingActions.Load() != 0 {
+		t.Fatalf("clic dans l'en-tête : %d action(s) du contenu, fermeture %v", hits, pendingActions.Load() != 0)
+	}
+	c := s.closeRect()
+	s.release(c.Min.X+c.Dx()/2, c.Min.Y+c.Dy()/2)
+	if pendingActions.Swap(0)&actCloseSettings == 0 {
+		t.Fatal("la croix ferme la fenêtre")
 	}
 }
 

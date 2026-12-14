@@ -44,7 +44,7 @@ func TestDirtIsOpaqueAndInPalette(t *testing.T) {
 
 // Le bruit du fond boucle : la colonne qui suivrait la dernière est la première.
 func TestNoiseWraps(t *testing.T) {
-	for _, cells := range []int{4, 8} {
+	for _, cells := range []int{4, 8, 16} {
 		n := noise(rand.New(rand.NewSource(1)), cells)
 		for y := 0; y < size; y++ {
 			// x = size est la même cellule que x = 0 : le lissage doit y retomber

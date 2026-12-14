@@ -42,7 +42,7 @@ var (
 	colInk      = color.NRGBA{0x1f, 0x14, 0x15, 0xff} // contours, ombre du titre
 	colPanel    = color.NRGBA{0x2e, 0x1f, 0x20, 0xd8} // fond des panneaux : la terre se devine derrière
 	colRim      = color.NRGBA{0x8d, 0x5e, 0x47, 0x70} // reflet en haut des panneaux et des boutons
-	colRule     = color.NRGBA{0x77, 0x4c, 0x3e, 0xff} // filets, bords des glissières et des cases
+	colRule     = color.NRGBA{0x77, 0x4c, 0x3e, 0xff} // filets, bords des glissières et des cases, cadre
 	colWell     = color.NRGBA{0x1f, 0x14, 0x15, 0xff} // creux des glissières et des cases
 	colText     = color.NRGBA{0xef, 0xdf, 0xd7, 0xff} // le blanc des yeux du clawd
 	colMuted    = color.NRGBA{0xb8, 0x96, 0x82, 0xff}
@@ -57,6 +57,9 @@ var (
 	colRowSel   = color.NRGBA{0x8d, 0x5e, 0x47, 0x60} // la session choisie
 	colRowHover = color.NRGBA{0x8d, 0x5e, 0x47, 0x30}
 	colTrack    = color.NRGBA{0x1f, 0x14, 0x15, 0x99} // rail de la barre de défilement
+
+	// la croix de fermeture, comme celle de Windows : rouge au survol
+	colCloseHi = color.NRGBA{0xe8, 0x11, 0x23, 0xff}
 
 	// les états des sessions
 	colGreen   = color.NRGBA{0x86, 0xef, 0xac, 0xff}
@@ -93,8 +96,9 @@ const (
 	opFrame               // contour d'un pixel d'art
 	opNotch               // contour d'un pixel d'art sans les coins
 	opText
-	opPanel // panneau : fond translucide, reflet, contour sans les coins
-	opPic   // une image de s.pics, coin haut-gauche en r.Min
+	opPanel    // panneau : fond translucide, reflet, contour sans les coins
+	opPic      // une image de s.pics, coin haut-gauche en r.Min
+	opBackdrop // la terre du fond sur r : l'en-tête cache ce qui défile dessous
 )
 
 // op est une instruction de dessin ; la liste d'instructions d'une image sert
@@ -106,6 +110,7 @@ type op struct {
 	text  string
 	style textStyle
 	pic   uint8
+	fixed bool // en coordonnées de la fenêtre : ne défile pas (l'en-tête, le cadre)
 }
 
 // les images de s.pics
@@ -168,7 +173,9 @@ type settings struct {
 	hasMouse bool
 	tracking bool // Windows a été prié de signaler la sortie de la souris
 
-	legacyHook string // ancien hook de peons trouvé dans settings.json, ou ""
+	legacyHook string  // ancien hook de peons trouvé dans settings.json, ou ""
+	info       infoTip // la bulle de la pastille « i » survolée, refaite à chaque build
+	lastInfo   infoTip // celle du build d'avant : son survol la garde ouverte
 }
 
 // pixelUnit : pixels d'écran par pixel d'art des réglages, l'échelle de l'écran
@@ -211,6 +218,9 @@ func (s *settings) wheel(notches float64) {
 // glissière a été saisie.
 func (s *settings) press(x, y int) bool {
 	pt := image.Pt(x, y+s.scroll)
+	if y < s.headerH() || pt.In(s.info.box) { // l'en-tête et la bulle ouverte couvrent ce qui est dessous
+		return false
+	}
 	for _, sl := range s.sliders {
 		if sl.set != nil && pt.In(sl.r) {
 			s.dragKey = sl.key
@@ -235,6 +245,13 @@ func (s *settings) dragTo(x int) {
 
 // release traite le relâchement du bouton gauche en (x, y) de la fenêtre.
 func (s *settings) release(x, y int) {
+	if y < s.headerH() { // l'en-tête : seule la croix répond (le reste déplace la fenêtre)
+		if image.Pt(x, y).In(s.closeRect()) {
+			pendingActions.Or(actCloseSettings)
+			wake()
+		}
+		return
+	}
 	pt := image.Pt(x, y+s.scroll) // coordonnées du contenu (défilement inclus)
 	for i := len(s.hits) - 1; i >= 0; i-- {
 		if pt.In(s.hits[i].r) {
@@ -277,12 +294,21 @@ func (s *settings) draw(now time.Time) {
 // paint dessine dans le canevas les instructions du dernier build, décalées du scroll.
 func (s *settings) paint(maxScroll int) {
 	s.paintBackdrop()
+	scrolled := true
 	for _, o := range s.ops {
-		r := o.r.Sub(image.Pt(0, s.scroll))
-		if r.Min.Y > s.H || r.Max.Y < -s.p(40) { // entièrement hors de la vue
-			continue
+		r := o.r
+		if !o.fixed {
+			r = r.Sub(image.Pt(0, s.scroll))
+			if r.Min.Y > s.H || r.Max.Y < -s.p(40) { // entièrement hors de la vue
+				continue
+			}
+		} else if scrolled { // fin du contenu : la barre de défilement, puis l'en-tête par-dessus
+			s.scrollbar(maxScroll)
+			scrolled = false
 		}
 		switch o.kind {
+		case opBackdrop:
+			s.paintBackdropIn(r)
 		case opFill:
 			s.paintRect(r, o.col)
 		case opFrame:
@@ -299,23 +325,36 @@ func (s *settings) paint(maxScroll int) {
 			}
 		}
 	}
-	s.scrollbar(maxScroll)
+	if scrolled {
+		s.scrollbar(maxScroll)
+	}
 }
 
 // paintBackdrop couvre la fenêtre de terre floue.
-func (s *settings) paintBackdrop() {
+func (s *settings) paintBackdrop() { s.paintBackdropIn(s.canvas.Rect) }
+
+// paintBackdropIn : la terre sur r seulement (l'en-tête, qui cache ce qui défile dessous).
+// Le carreau reste calé sur le coin de la fenêtre : l'en-tête se raccorde au reste.
+func (s *settings) paintBackdropIn(r image.Rectangle) {
+	r = r.Intersect(s.canvas.Rect)
 	t := s.backdrop
 	if t == nil {
-		s.paintRect(s.canvas.Rect, colBg)
+		draw.Draw(s.canvas, r, &image.Uniform{bgr(colBg)}, image.Point{}, draw.Src)
 		return
 	}
 	tw, th := t.Rect.Dx(), t.Rect.Dy()
-	for y := 0; y < s.H; y += th {
-		for x := 0; x < s.W; x += tw {
-			draw.Draw(s.canvas, image.Rect(x, y, x+tw, y+th), t, t.Rect.Min, draw.Src)
+	for y := r.Min.Y / th * th; y < r.Max.Y; y += th {
+		for x := r.Min.X / tw * tw; x < r.Max.X; x += tw {
+			tile := image.Rect(x, y, x+tw, y+th)
+			part := tile.Intersect(r)
+			draw.Draw(s.canvas, part, t, t.Rect.Min.Add(part.Min.Sub(tile.Min)), draw.Src)
 		}
 	}
+	draw.Draw(s.canvas, r, &image.Uniform{bgr(colDim)}, image.Point{}, draw.Over) // assombrie
 }
+
+// colDim : le voile qui assombrit la terre du fond.
+var colDim = color.NRGBA{0x0c, 0x06, 0x06, 0x70}
 
 // scrollbar dessine l'indicateur de défilement sur le bord droit quand le contenu
 // dépasse la fenêtre.
@@ -323,10 +362,11 @@ func (s *settings) scrollbar(maxScroll int) {
 	if maxScroll <= 0 || s.contentH <= 0 {
 		return
 	}
-	bw, x0 := s.p(4), s.W-s.p(6)
-	thumbH := max(s.p(24), s.H*s.H/s.contentH)
-	ty := (s.H - thumbH) * s.scroll / maxScroll
-	s.paintRect(image.Rect(x0, 0, x0+bw, s.H), colTrack)
+	bw, x0, top := s.p(4), s.W-s.p(6), s.headerH() // sous l'en-tête
+	view := s.H - top
+	thumbH := max(s.p(24), view*s.H/s.contentH)
+	ty := top + (view-thumbH)*s.scroll/maxScroll
+	s.paintRect(image.Rect(x0, top, x0+bw, s.H), colTrack)
 	s.paintRect(image.Rect(x0, ty, x0+bw, ty+thumbH), colRule)
 }
 
@@ -454,7 +494,7 @@ func (s *settings) hint(y int, str string, c color.NRGBA) int {
 // hovered : r est en coordonnées du contenu, la souris en coordonnées fenêtre ; on
 // ajoute le défilement pour les comparer.
 func (s *settings) hovered(r image.Rectangle) bool {
-	return s.hasMouse && s.mouse.Add(image.Pt(0, s.scroll)).In(r)
+	return s.hasMouse && s.mouse.Y >= s.headerH() && s.mouse.Add(image.Pt(0, s.scroll)).In(r)
 }
 
 func (s *settings) onClick(r image.Rectangle, act func()) { s.hits = append(s.hits, hit{r, act}) }
@@ -538,28 +578,96 @@ func (s *settings) foldSection(y int, title string, folded bool, toggle func()) 
 }
 
 // checkbox : case à cocher et son libellé ; un clic n'importe où sur la ligne la bascule.
-// Rend la hauteur de la ligne.
+// toggle nil : grisée, ne répond pas. Rend la hauteur de la ligne.
 func (s *settings) checkbox(y int, label string, on bool, toggle func()) int {
+	return s.checkboxInfo(y, label, "", on, toggle)
+}
+
+// infoGlyph : la pastille « i » qui suit le libellé d'une option expliquée, en pixels
+// d'art : un rond plein, le i en creux.
+var infoGlyph = []string{
+	"..#####..",
+	".#######.",
+	"####.####",
+	"#########",
+	"###..####",
+	"####.####",
+	"####.####",
+	".###.###.",
+	"..#####..",
+}
+
+// checkboxInfo : checkbox, et quand info n'est pas vide, une pastille « i » juste après
+// le libellé ; survoler le libellé ou la pastille montre info dans une bulle sous la
+// ligne (drawInfo), même grisée.
+func (s *settings) checkboxInfo(y int, label, info string, on bool, toggle func()) int {
 	x0, xr := s.p(setM), s.p(setW-setM)
 	rowH, cb := s.p(20), s.p(12)
 	cr := image.Rect(x0, y, xr, y+rowH)
 	box := image.Rect(x0, y+(rowH-cb)/2, x0+cb, y+(rowH-cb)/2+cb)
-	edge := colRule
-	if s.hovered(cr) {
+	enabled := toggle != nil
+	edge, text := colRule, colText
+	switch {
+	case !enabled:
+		edge, text = colFaint, colFaint
+	case s.hovered(cr):
 		edge = colMuted
 	}
 	s.fillRect(box, colWell)
 	s.frameRect(box, edge)
-	if on { // une motte d'herbe
+	if on { // une motte d'herbe ; grisée, de la terre
 		in := box.Inset(s.p(3))
-		s.fillRect(in, colGrass)
-		s.fillRect(image.Rect(in.Min.X, in.Min.Y, in.Max.X, in.Min.Y+s.k), colGrassHi)
-		s.fillRect(image.Rect(in.Min.X, in.Max.Y-s.k, in.Max.X, in.Max.Y), colGrassLo)
+		hi, mid, lo := colGrassHi, colGrass, colGrassLo
+		if !enabled {
+			hi, mid, lo = colFaint, colFaint, colFaint
+		}
+		s.fillRect(in, mid)
+		s.fillRect(image.Rect(in.Min.X, in.Min.Y, in.Max.X, in.Min.Y+s.k), hi)
+		s.fillRect(image.Rect(in.Min.X, in.Max.Y-s.k, in.Max.X, in.Max.Y), lo)
 	}
 	cell := s.lineH(styleBody) - s.p(2)
-	s.text(x0+cb+s.p(8), y+(rowH-cell)/2, label, styleBody, colText)
-	s.onClick(cr, toggle)
+	lx := x0 + cb + s.p(8)
+	lw := s.text(lx, y+(rowH-cell)/2, label, styleBody, text)
+	s.infoMark(image.Rect(lx, y, lx+lw, y+rowH), y+(rowH-cell)/2, info)
+	if enabled {
+		s.onClick(cr, toggle)
+	}
 	return rowH + s.p(6)
+}
+
+// infoMark : la pastille « i » juste après un libellé quand info n'est pas vide. label : sa
+// ligne, du début du texte à sa fin ; ty : le haut du texte (posé par s.text). La pastille
+// est centrée sur les capitales du libellé. Libellé, pastille et bulle forment une seule
+// zone de survol, sans trou : la bulle s'ouvre au survol du libellé ou de la pastille,
+// colle à la ligne et reste ouverte tant que la souris est dessus (drawInfo).
+func (s *settings) infoMark(label image.Rectangle, ty int, info string) {
+	if info == "" {
+		return
+	}
+	gs := len(infoGlyph)
+	caps, _ := font.BoundString(s.faces[styleBody], "H") // les capitales, autour de la ligne de base
+	mid := ty + s.faces[styleBody].Metrics().Ascent.Ceil() + (caps.Min.Y+caps.Max.Y).Round()/2
+	gx, gy := label.Max.X+s.p(6), mid-s.p(gs)/2
+	zone := image.Rect(label.Min.X, label.Min.Y, gx+s.p(gs)+s.p(2), label.Max.Y)
+	col := colMuted
+	if s.hovered(zone) || s.lastInfo.text == info && s.hovered(s.lastInfo.box) {
+		col = colText
+		s.info = infoTip{text: info, zone: zone}
+	}
+	for py, line := range infoGlyph {
+		for px := 0; px < len(line); { // une rangée : ses suites de pixels pleins
+			if line[px] != '#' {
+				px++
+				continue
+			}
+			end := px
+			for end < len(line) && line[end] == '#' {
+				end++
+			}
+			s.fillRect(image.Rect(gx+s.p(px), gy+s.p(py), gx+s.p(end), gy+s.p(py+1)), col)
+			px = end
+		}
+	}
 }
 
 // slider : libellé et valeur sur une ligne, la glissière dessous, à n positions dont
@@ -568,6 +676,12 @@ func (s *settings) checkbox(y int, label string, on bool, toggle func()) int {
 // y amène le clawd, qu'on peut ensuite faire glisser. set reçoit la nouvelle
 // position ; nil : grisée, ne répond pas. Rend la hauteur du tout.
 func (s *settings) slider(y int, key, name, value string, n, at int, set func(int)) int {
+	return s.sliderInfo(y, key, name, "", value, n, at, set)
+}
+
+// sliderInfo : slider, avec une pastille « i » après le libellé quand info n'est pas vide
+// (voir infoMark).
+func (s *settings) sliderInfo(y int, key, name, info, value string, n, at int, set func(int)) int {
 	x0, xr := s.p(setM), s.p(setW-setM)
 	on := set != nil
 	nameCol, valueCol, id := colText, colAccent, uint8(picClawd)
@@ -575,7 +689,8 @@ func (s *settings) slider(y int, key, name, value string, n, at int, set func(in
 		nameCol, valueCol, id = colMuted, colMuted, picClawdOff
 	}
 	top := y
-	s.text(x0, y, name, styleBody, nameCol)
+	nw := s.text(x0, y, name, styleBody, nameCol)
+	s.infoMark(image.Rect(x0, y, x0+nw, y+s.lineH(styleBody)-s.p(2)), y, info)
 	s.textRight(xr, y, value, styleBody, valueCol)
 	y += s.lineH(styleBody) + s.p(2)
 
@@ -623,15 +738,11 @@ func (s *settings) slider(y int, key, name, value string, n, at int, set func(in
 // reconstruites en même temps que l'image : elles sont toujours à jour.
 func (s *settings) build(now time.Time) (height int) {
 	a := s.a
-	s.ops, s.hits, s.sliders = s.ops[:0], s.hits[:0], s.sliders[:0]
+	s.ops, s.hits, s.sliders, s.info = s.ops[:0], s.hits[:0], s.sliders[:0], infoTip{}
 	x0, xr := s.p(setM), s.p(setW-setM)
 
-	// le titre, posé sur la terre : une ombre d'un pixel de police le détache
-	y := s.p(14)
-	shadow := s.p(styleSize[styleTitle])
-	s.text(x0+shadow, y+shadow, "Peons", styleTitle, colInk)
-	s.text(x0, y, "Peons", styleTitle, colText)
-	y += s.lineH(styleTitle) + s.p(8)
+	// sous l'en-tête fixe (le titre, la croix : header), qui couvre le haut du contenu
+	y := s.headerH()
 
 	// --- Claude Code
 	panel, y := s.beginPanel(y)
@@ -643,44 +754,53 @@ func (s *settings) build(now time.Time) (height int) {
 	}
 	y = s.endPanel(panel, y)
 
-	// --- Réglages
+	// --- Affichage
 	panel, y = s.beginPanel(y)
-	y = s.section(y, "Réglages")
-	y += s.checkbox(y, "Toujours afficher, même sans session", a.prefs.AlwaysShow, func() { a.setAlways(!a.prefs.AlwaysShow) })
-	y += s.p(4)
-
-	y += s.slider(y, "scale", "Taille des clawd", fmt.Sprintf("%d×", a.scale),
-		maxScale-minScale+1, a.scale-minScale, func(i int) { a.setScale(minScale + i) })
-	y += s.hint(y, "1× : un pixel d'écran par pixel du sprite, 2× : deux, etc.", colMuted)
-	if a.shown && a.ui < a.scale {
+	y = s.section(y, "Affichage")
+	y += s.sliderInfo(y, "scale", "Taille des clawd", "1× : un pixel d'écran par pixel du sprite, 2× : deux, etc.",
+		fmt.Sprintf("%d×", a.scale), maxScale-minScale+1, a.scale-minScale, func(i int) { a.setScale(minScale + i) })
+	if a.shown && a.ui < a.scale { // un avertissement, pas une explication : il reste en clair
 		y += s.hint(y, fmt.Sprintf("Réduite à %d× : à %d×, les clawd ne tiendraient pas dans la largeur de l'écran. Elle remonte toute seule quand la place revient.", a.ui, a.scale), colAmber)
 	}
 	y += s.p(8)
 
 	tipSteps := int(math.Round((maxTipSize-minTipSize)/tipStep)) + 1
-	y += s.slider(y, "tip", "Taille de l'étiquette", fmtTipSize(a.tipSize),
-		tipSteps, int(math.Round((a.tipSize-minTipSize)/tipStep)), func(i int) { a.setTipSize(minTipSize + float64(i)*tipStep) })
-	y += s.hint(y, "L'étiquette qui apparaît au survol d'un clawd, à part des clawd.", colMuted) + s.p(8)
+	y += s.sliderInfo(y, "tip", "Taille de l'étiquette", "L'étiquette qui apparaît au survol d'un clawd, pour afficher les informations de la session.",
+		fmtTipSize(a.tipSize), tipSteps, int(math.Round((a.tipSize-minTipSize)/tipStep)), func(i int) { a.setTipSize(minTipSize + float64(i)*tipStep) })
+	y += s.p(8)
 
-	y += s.checkbox(y, "Afficher l'île", !a.prefs.HideIsland, func() { a.setIslandHidden(!a.prefs.HideIsland) })
-	if a.prefs.HideIsland {
-		y += s.hint(y, "La fenêtre se réduit aux clawd : ils se calent au ras de l'écran et de la barre des tâches. Sans session, rien n'est affiché.", colMuted)
-		y += s.p(8)
-	} else {
-		y += s.checkbox(y, "Taille de l'île automatique", !a.prefs.IslandManual, func() { a.setIslandAuto(a.prefs.IslandManual) })
-		y += s.p(4)
-		sections := a.islandSections(max(1, len(a.views)))
-		var setSections func(int)
+	// l'île, puis ce qui n'a de sens qu'avec elle : grisé quand elle est cachée
+	island := !a.prefs.HideIsland
+	y += s.checkboxInfo(y, "Afficher l'île", "Afficher ou masquer l'île. Quand elle est masquée, les clawd flottent dans le vide. Pensé pour les caler sur le bas de l'écran ou sur la barre des tâches.",
+		island, func() { a.setIslandHidden(!a.prefs.HideIsland) })
+	var toggleAuto, toggleAlways func()
+	var setSections func(int)
+	if island {
+		toggleAuto = func() { a.setIslandAuto(a.prefs.IslandManual) }
+		toggleAlways = func() { a.setAlways(!a.prefs.AlwaysShow) }
 		if a.prefs.IslandManual {
 			setSections = func(i int) { a.setIslandSections(i + 1) }
 		}
-		y += s.slider(y, "island", "Sections de l'île", fmt.Sprintf("%d", sections), maxSections, sections-1, setSections)
-		islandHint := "Elle grandit avec le nombre de clawd."
-		if a.prefs.IslandManual {
-			islandHint = "Une section de plus allonge l'île de 16 pixels du sprite."
-		}
-		y += s.hint(y, islandHint, colMuted) + s.p(8)
 	}
+	y += s.checkbox(y, "Taille de l'île automatique", !a.prefs.IslandManual, toggleAuto)
+	y += s.p(4)
+	sections := a.islandSections(max(1, len(a.views)))
+	islandInfo := "Une section de plus allonge l'île de 16 pixels du sprite."
+	if !a.prefs.IslandManual {
+		islandInfo = "Taille automatique : elle grandit avec le nombre de clawd."
+	}
+	y += s.sliderInfo(y, "island", "Sections de l'île", islandInfo, fmt.Sprintf("%d", sections), maxSections, sections-1, setSections)
+	y += s.p(8)
+	y += s.checkboxInfo(y, "Toujours afficher", "Affiche l'île, vide, même sans session.", a.prefs.AlwaysShow, toggleAlways)
+	if hatsEnabled {
+		y += s.checkboxInfo(y, "Chapeau automatique", "À son apparition, un clawd a un chapeau aléatoire.",
+			a.prefs.AutoHat, func() { a.setAutoHat(!a.prefs.AutoHat) })
+	}
+	y = s.endPanel(panel, y)
+
+	// --- Comportement
+	panel, y = s.beginPanel(y)
+	y = s.section(y, "Comportement")
 	spans := []struct {
 		key, name string
 		d         time.Duration
@@ -780,7 +900,92 @@ func (s *settings) build(now time.Time) (height int) {
 	label := "Quitter peons"
 	bw := s.measure(label, styleBody) + s.p(24)
 	s.button(image.Rect(xr-bw, y, xr, y+s.p(22)), label, func() { quit.Store(true) })
+	s.drawInfo() // la bulle d'un (i) survolé, par-dessus tout le reste
+	s.header()
 	return y + s.p(22) + s.p(14)
+}
+
+// headerH : la hauteur de l'en-tête fixe (titre et croix), en haut de la fenêtre.
+func (s *settings) headerH() int { return s.p(14) + s.lineH(styleTitle) + s.p(8) }
+
+// closeRect : le bouton qui ferme la fenêtre, dans le coin haut-droit, aux mesures du
+// bouton de Windows 10 (46×30 à 100 %) ; coordonnées de la fenêtre.
+func (s *settings) closeRect() image.Rectangle {
+	return image.Rect(s.W-s.p(46), 0, s.W, s.p(30))
+}
+
+// closeCross : la croix de Windows 10, deux diagonales fines de 10×10 (à 100 %).
+const closeCross = 10
+
+// header : l'en-tête fixe, par-dessus le contenu qui défile : le fond, le titre (une ombre
+// d'un pixel de police le détache), la croix qui ferme, et le cadre de la fenêtre. Il sert
+// de barre de titre : on y attrape la fenêtre pour la déplacer (settingsWndProc).
+func (s *settings) header() {
+	n := len(s.ops)
+	x0 := s.p(setM)
+	s.ops = append(s.ops, op{kind: opBackdrop, r: image.Rect(0, 0, s.W, s.headerH())})
+	y, shadow := s.p(14), s.p(styleSize[styleTitle])
+	s.text(x0+shadow, y+shadow, "Peons", styleTitle, colInk)
+	s.text(x0, y, "Peons", styleTitle, colText)
+	// la croix de Windows, sur un fond de bouton, rouge au survol
+	r := s.closeRect()
+	bg := colButton
+	if s.hasMouse && s.mouse.In(r) {
+		bg = colCloseHi
+	}
+	s.fillRect(r, bg)
+	// délimitée comme la fenêtre : un trait à gauche et en bas (en haut et à droite, le cadre)
+	s.fillRect(image.Rect(r.Min.X, r.Min.Y, r.Min.X+s.k, r.Max.Y), colRule)
+	s.fillRect(image.Rect(r.Min.X, r.Max.Y-s.k, r.Max.X, r.Max.Y), colRule)
+	n0 := s.p(closeCross)
+	gx, gy := r.Min.X+(r.Dx()-n0)/2, r.Min.Y+(r.Dy()-n0)/2
+	for i := range n0 / s.k { // un pixel d'art par pas, sur les deux diagonales
+		d := s.p(i)
+		s.fillRect(image.Rect(gx+d, gy+d, gx+d+s.k, gy+d+s.k), colText)
+		s.fillRect(image.Rect(gx+n0-s.k-d, gy+d, gx+n0-d, gy+d+s.k), colText)
+	}
+	// le bord de la fenêtre, par-dessus tout : un trait sombre dehors, un filet dedans
+	win := image.Rect(0, 0, s.W, s.H)
+	s.frameRect(win, colInk)
+	s.frameRect(win.Inset(s.k), colRule)
+	for i := n; i < len(s.ops); i++ {
+		s.ops[i].fixed = true
+	}
+}
+
+// infoTip : la bulle d'une pastille « i » survolée (infoMark) ; vide : aucune.
+type infoTip struct {
+	text string
+	zone image.Rectangle // le libellé et sa pastille : la bulle se pose juste dessous
+	box  image.Rectangle // la bulle dessinée (drawInfo)
+}
+
+// drawInfo dessine la bulle de la pastille survolée, collée sous sa ligne, alignée sur le
+// libellé et au moins aussi large que libellé et pastille : la souris passe de l'un à
+// l'autre sans la perdre. Elle est retenue (lastInfo) pour rester ouverte à son survol.
+func (s *settings) drawInfo() {
+	if s.info.text == "" {
+		s.lastInfo = infoTip{}
+		return
+	}
+	pad := s.p(6)
+	z := s.info.zone
+	maxW := s.p(setW-setM) - z.Min.X - 2*pad
+	lines := wrap(s.info.text, func(l string) bool { return s.measure(l, styleSmall) <= maxW })
+	w := 0
+	for _, l := range lines {
+		w = max(w, s.measure(l, styleSmall))
+	}
+	lh := s.lineH(styleSmall)
+	box := image.Rect(z.Min.X-pad, z.Max.Y, max(z.Min.X+w+pad, z.Max.X), z.Max.Y+len(lines)*lh+2*pad)
+	s.info.box = box
+	s.lastInfo = s.info
+	s.onClick(box, func() {}) // un clic sur la bulle ne va pas à ce qu'elle couvre
+	s.fillRect(box, colWell)
+	s.frameRect(box, colRule)
+	for i, l := range lines {
+		s.text(box.Min.X+pad, box.Min.Y+pad+i*lh, l, styleSmall, colText)
+	}
 }
 
 // fmtAgents : le nombre de sous-agents vivants et ce qu'ils font : « aucun »,

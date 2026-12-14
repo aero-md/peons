@@ -51,9 +51,10 @@ func truncate(s string, n int) string {
 }
 
 // hover : la souris est en (x, y) dans la fenêtre. L'étiquette montre le bonhomme
-// dont un pixel opaque est dessous, et se cache ailleurs.
+// dont un pixel opaque est dessous, et se cache ailleurs ; tant que le menu du clic droit
+// est ouvert, elle reste sur son clawd.
 func (a *app) hover(x, y float32) {
-	if a.drag.on {
+	if a.drag.on || a.menu != nil { // menu ouvert : l'étiquette reste celle de son clawd
 		return
 	}
 	v, ok := a.viewAt(x, y)

@@ -21,10 +21,19 @@ type crowd struct {
 
 func crowdOf(c *avatar.Character) crowd { return crowd{slot: c.Spacing(), reach: c.Reach()} }
 
-// teamCrowdOf : l'écart quand des équipes sont là, équipement compris (la pioche tenue
-// ou posée dépasse à gauche du corps, le casque au-dessus de la tête).
-func teamCrowdOf(c *avatar.Character, kit *equip.Set) crowd {
-	return crowd{slot: kit.Spacing(), reach: c.ReachWith(kit.Extras())}
+// dressedCrowd : l'écart quand l'équipement est là (teams : la pioche tenue ou posée
+// dépasse à gauche du corps, le casque au-dessus de la tête ; hats : les chapeaux).
+func dressedCrowd(c *avatar.Character, kit *equip.Set, teams, hats bool) crowd {
+	return crowd{slot: kit.Spacing(teams, hats), reach: c.ReachWith(kit.Extras(teams, hats))}
+}
+
+// crowdsOf : les écarts de chaque équipement, par crowdKey.
+func crowdsOf(c *avatar.Character, kit *equip.Set) (out [4]crowd) {
+	out[0] = crowdOf(c)
+	for k := 1; k < 4; k++ {
+		out[k] = dressedCrowd(c, kit, k&1 != 0, k&2 != 0)
+	}
+	return out
 }
 
 // geometry est la disposition horizontale de la fenêtre, en pixels d'art : où sont
