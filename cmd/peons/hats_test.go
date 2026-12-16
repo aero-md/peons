@@ -48,10 +48,11 @@ func (f *fakeMenu) Hide()    { f.shown = false }
 func (f *fakeMenu) Destroy() {}
 
 // hatApp : teamApp, avec une étiquette et des fenêtres de menu factices, et deux clawd.
-// withHats active les chapeaux (désactivés pour l'instant, hatsEnabled) le temps du test.
+// withHats active les chapeaux (hatsEnabled) le temps du test, quel que soit le réglage livré.
 func withHats(t *testing.T) {
+	old := hatsEnabled
 	hatsEnabled = true
-	t.Cleanup(func() { hatsEnabled = false })
+	t.Cleanup(func() { hatsEnabled = old })
 }
 
 func hatApp(t *testing.T) (*app, *fakeTip, [2]*fakeMenu, time.Time) {
@@ -310,7 +311,7 @@ func TestRightClickKeepsTheTip(t *testing.T) {
 	_ = t0
 }
 
-// Chapeaux désactivés (hatsEnabled, le réglage livré pour l'instant) : le menu n'a que
+// Chapeaux désactivés (hatsEnabled à false, comme en v0.1.13) : le menu n'a que
 // « Terminer la session » et « Options », aucun chapeau n'est dessiné ni attribué (même
 // sauvé, même avec le chapeau automatique coché), l'écart reste le classique ; le casque
 // du chef, lui, est toujours là.
@@ -343,6 +344,25 @@ func TestHatsDisabled(t *testing.T) {
 	a.teams.Create("t", "a")
 	if w := a.equip.Worn(a.outfit("a")); w == nil || w.ID != equip.HelmetID {
 		t.Error("le casque du chef ne dépend pas des chapeaux")
+	}
+}
+
+// Le chapeau est dessiné dans la passe de derrière, avec le corps : la bulle, le panneau,
+// la roche d'un voisin (passe de devant) passent par-dessus quand ils se croisent.
+func TestHatIsBehindTheEffects(t *testing.T) {
+	a, _, _, t0 := hatApp(t)
+	a.setHat("a", "jester")
+	a.store.Apply(session.Event{Session: "a", Name: "PermissionRequest", Tool: "Bash"}, t0.Add(time.Second))
+	a.update(t0.Add(time.Second))
+	i := slices.IndexFunc(a.views, func(v *view) bool { return v.sess.ID == "a" })
+	ls, front := a.layoutParts(i, a.views[i])
+	hat := a.equip.Hat("jester").Head.Image
+	in := func(ps []placed) bool { return slices.ContainsFunc(ps, func(p placed) bool { return p.img == hat }) }
+	if !in(ls[:front]) || in(ls[front:]) {
+		t.Fatal("le chapeau va dans la passe de derrière")
+	}
+	if front == len(ls) {
+		t.Fatal("en alerte, le panneau va dans la passe de devant")
 	}
 }
 
@@ -397,9 +417,19 @@ func TestRenderHatsScene(t *testing.T) {
 		}
 		isl := a.terr.Build(picks)
 		draw.Draw(img, isl.Bounds().Add(image.Pt(f.g.islandX, a.ground/u-a.terr.Feet)), isl, image.Point{}, draw.Over)
+		layers, fronts := make([][]placed, len(a.views)), make([]int, len(a.views)) // deux passes, comme l'overlay
 		for i := range a.views {
-			for _, p := range a.layout(i, a.views[i]) {
-				draw.Draw(img, p.img.Bounds().Add(p.at.Div(u)), p.img, image.Point{}, draw.Over)
+			layers[i], fronts[i] = a.layoutParts(i, a.views[i])
+		}
+		for pass := range 2 {
+			for i := range a.views {
+				ps := layers[i][:fronts[i]]
+				if pass == 1 {
+					ps = layers[i][fronts[i]:]
+				}
+				for _, p := range ps {
+					draw.Draw(img, p.img.Bounds().Add(p.at.Div(u)), p.img, image.Point{}, draw.Over)
+				}
 			}
 		}
 		big := image.NewNRGBA(image.Rect(0, 0, w*4, h*4))
@@ -419,6 +449,10 @@ func TestRenderHatsScene(t *testing.T) {
 		t.Logf("%s : écart %d", name, a.crowd.slot)
 	}
 	shot("chapeaux-demo.png", t0)
+	for _, v := range a.views { // tous au minage : les sprites de minage, frame 0
+		a.store.Apply(session.Event{Session: v.sess.ID, Name: "UserPromptSubmit"}, t0.Add(500*time.Millisecond))
+	}
+	shot("chapeaux-minage.png", t0.Add(500*time.Millisecond))
 	for _, v := range a.views {
 		a.store.Apply(session.Event{Session: v.sess.ID, Name: "Stop"}, t0.Add(time.Second))
 	}

@@ -304,8 +304,17 @@ func premultiply(dst []byte, r, g, b, a uint8) {
 // Draw compose l'îlot et les bonhommes dans l'image de la fenêtre puis la présente.
 func (o *layeredOverlay) Draw(a *app) {
 	copy(o.dib.bits, o.island)
+	// deux passes (voir layoutParts) : corps et équipement de tous, puis ce qui est devant
+	layers := make([][]placed, len(a.views))
+	fronts := make([]int, len(a.views))
 	for i, v := range a.views {
-		for _, p := range a.layout(i, v) {
+		layers[i], fronts[i] = a.layoutParts(i, v)
+		for _, p := range layers[i][:fronts[i]] {
+			o.blit(p.img, p.at, a.ui)
+		}
+	}
+	for i := range a.views {
+		for _, p := range layers[i][fronts[i]:] {
 			o.blit(p.img, p.at, a.ui)
 		}
 	}

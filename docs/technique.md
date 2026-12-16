@@ -133,27 +133,34 @@ réponse finie ─ content ─ (2 min) ─ neutre ─┴─ (5 min) ─ triste �
 
 ## Les chapeaux (`assets/hats`)
 
-**Désactivés pour l'instant** (15/12/2026, en attendant leurs variantes de minage) : `hatsEnabled` (`cmd/peons/hats.go`) vaut `false`, donc ni « Chapeau » dans le menu du clic droit, ni case « Chapeau automatique » dans les réglages, ni chapeau attribué ou dessiné ; une sauvegarde `hats.json` est gardée telle quelle. Le casque du chef n'en dépend pas. `-hats` et `-hat` les réactivent, pour les vérifier. Tout ce qui suit décrit le comportement une fois `hatsEnabled` passé à `true`.
+**Actifs depuis le 16/12/2026** (désactivés en v0.1.13, en attendant leurs variantes de minage) : `hatsEnabled` (`cmd/peons/hats.go`) les coupe d'un coup s'il passe à `false` (ni « Chapeau » dans le menu du clic droit, ni case « Chapeau automatique », ni chapeau attribué ou dessiné ; le casque du chef n'en dépend pas). 14 chapeaux ; le tricorne, le magicien, le cowboy et le gnome sont mis de côté dans `art/hats-wip/` (hors des assets, non versionnés) en attendant un rendu qui plaise : y remettre leurs fichiers dans `assets/hats` les ramène.
 
-Un dossier par chapeau, avec son sprite (`hat.png`) et son calage (`hat.json`) ; en ajouter un ne touche pas au code.
+Les fichiers sont à plat, nommés par l'identifiant du chapeau ; en ajouter un ne touche pas au code :
+
+| Fichier | Rôle |
+|---|---|
+| `<id>.json` | le calage ; c'est lui qui déclare le chapeau |
+| `<id>.png` | le sprite de face, sur la tête |
+| `<id>_mining.png`, `<id>_mining_1.png` | au minage, une par frame du corps (facultatifs : sans le second, le premier ; sans aucun, celui de face) |
+| `<id>_ground.png` | posé au sol (facultatif : sinon celui de face) |
 
 ```json
 {
   "name": "Sombrero",
   "anchor": [9, 9],
+  "mining": [13, 8],
   "manual": false,
-  "team": true,
-  "mining": { "image": "mining.png", "anchor": [8, 5] },
-  "ground": { "image": "ground.png" }
+  "team": true
 }
 ```
 
-- `name` : le nom du menu. `anchor` : le pixel du sprite posé sur le haut de la tête (premier pixel opaque entre x 7 et 24), à la colonne des yeux du corps (`eyes.x` du manifest : 16 au repos et en alerte, celle de chaque frame au minage). Elle peut sortir du sprite : `[x, hauteur]` pose sa rangée du bas juste au-dessus de la tête. Le chapeau suit donc la respiration et l'alerte sans réglage par corps.
-- Facultatifs : `manual: false` le retire du menu (le casque du chef) ; `team` le recolore au matériau de l'équipe ; `mining` et `ground` sont ses variantes au minage et posé au sol (sans elles, le sprite de `hat.png`). Les 9 chapeaux de la planche n'ont pas encore de variante de minage.
+- `name` : le nom du menu. `anchor` : le pixel du sprite de face posé sur le haut de la tête (premier pixel opaque entre x 7 et 24), à la colonne des yeux du corps (`eyes.x` du manifest : 16 au repos et en alerte). Elle peut sortir du sprite : `[x, hauteur]` pose sa rangée du bas juste au-dessus de la tête. Le chapeau suit donc la respiration et l'alerte sans réglage par corps.
+- `mining` : la même chose pour les sprites de minage, rapportée aux yeux et au haut de la tête de chaque frame (`eyes.x` 20 puis 17) ; une seule ancre pour les deux frames, chacune avec son sprite (ou une par frame : `[[x, y], [x, y]]`). Facultatifs aussi : `manual: false` retire le chapeau du menu (le casque du chef) ; `team` le recolore au matériau de l'équipe.
+- 18 chapeaux dessinés en deux vagues, 14 retenus. Leurs références sont dans `art/` : `hats.png` et `hats_wave2.png` (de face, au repos, respiration, alerte, échelle 4), `hats_mining.gif` et `hats_wave2_mining.gif` (au minage, deux frames, échelle 6) ; `hats_wave2_mining_f0.png` et `_f1.png` sont les frames de la vague 2 à l'échelle 1, retouchées à la main et de référence pour leurs sprites et positions de minage. Les calages ont été relevés en retrouvant chaque sprite au pixel près sur ces planches ; `internal/equip/hats_test.go` vérifie qu'ils y tombent toujours. Une retouche de ces deux frames se répercute avec `go run ./tools/hat-sync -only viking,jester` : il rend le clawd du minage à la frame, le retrouve dans sa case et prend pour chapeau ce qui en diffère (sprite recadré et ancre `mining`) ; ce que la pioche cache en frame 1 n'est pas dans le sprite, elle passe devant au rendu. `-only` est obligatoire : le cowboy de minage a été redessiné à part (16/12/2026, en 3/4 sur le modèle du fedora) et la référence n'est pas à jour pour lui, et la pioche cache une colonne du fez en frame 1. Le tricorne (de face et de côté) et le cowboy de côté ont été redessinés à part le 16/12/2026, puis mis de côté avec le magicien et le gnome : les références de `art/` ne sont pas à jour pour eux. Au sol, le brain slug (son corps de slime sans les coulures, sur une base plate) et le béret (le bas à plat) ont leur sprite `_ground`.
 - Au compactage (le piston écrase la tête), au sommeil et au banc, il est posé au sol devant le clawd, dessiné en dernier, centré sur x 18 (compactage) ou 17, sa rangée du bas (un contour) sur la rangée sous les pieds : comme le casque.
-- Il passe sous les effets et les particules des sous-agents. Un chef porte le casque (`hats/helmet`) à la place de son chapeau, qui reste retenu et revient quand l'équipe n'est plus ; un ouvrier garde le sien, pioche en main.
+- Il passe sous les effets et les particules des sous-agents. Un chef porte le casque (`hats/helmet.*`) à la place de son chapeau, qui reste retenu et revient quand l'équipe n'est plus ; un ouvrier garde le sien, pioche en main.
 - **Chapeau automatique** (réglage, `auto_hat` dans `prefs.json`, désactivé par défaut) : chaque nouvelle session (ni `/resume` ni `/clear`, qui gardent le chapeau de la précédente) reçoit un chapeau tiré au hasard parmi ceux qu'aucune session ne porte ; tous pris, le moins porté, à égalité celui attribué le premier : le cycle reprend dans l'ordre d'attribution (`pickHat`). Les clawd déjà là à l'activation restent nus (notés nus exprès dans `hats.json`, un chapeau vide) ; un « Aucun » choisi à la main tient ; le désactiver laisse les chapeaux en place.
-- Le chapeau d'une session est retenu dans `hats.json`, passe à sa suite au `/resume` et au `/clear`, et part avec elle une fois son clawd désagrégé (une session reprise de la sauvegarde mais jamais revue est oubliée après 2 h, comme un membre d'équipe). Tant qu'un clawd affiché porte un chapeau, l'écart entre les clawd en tient compte (`equip.Set.Spacing`).
+- Le chapeau d'une session est retenu dans `hats.json`, passe à sa suite au `/resume` et au `/clear`, et part avec elle une fois son clawd désagrégé (une session reprise de la sauvegarde mais jamais revue est oubliée après 2 h, comme un membre d'équipe). Les chapeaux n'écartent pas les clawd (`equip.Set.Spacing` ne compte que les équipes) ; seule la fenêtre s'agrandit pour les contenir. Un chapeau large (bouffon, couronne, brain slug au minage) peut frôler la bulle de sommeil ou le panneau du voisin de gauche : l'overlay dessine en deux passes (`layoutParts`), corps et équipement de tous, puis particules et effets de tous, si bien que bulle, panneau, roche et piston passent devant le chapeau du voisin (accepté le 15/12/2026 plutôt que d'écarter toute l'île de 3 px).
 - Pour vérifier : `peons run -hats`, `peons run -pin normal -hat gnome` ; hors écran, `PEONS_HATS_PNG=<dossier> go test ./cmd/peons -run TestRenderHatsScene` (et `PEONS_MENU_PNG` avec `-run TestRenderMenu` pour le menu). `hats_test.go` vérifie que chaque chapeau tombe là où la planche de référence le dessine.
 
 ## Architecture
@@ -174,7 +181,7 @@ internal/snap         désagrège un bonhomme qui s'en va, pixel par pixel (2,5 
 internal/prefs        réglages : position, taille, durées, île, affichage sans session
 assets/characters     personnages embarqués (clawd) : sprites + manifest.json
 assets/fx             effets du personnage (roche, pioche, piston, banc, portail, particules d'agents…)
-assets/hats           chapeaux : un dossier par chapeau (hat.png + hat.json), dont le casque du chef (helmet)
+assets/hats           chapeaux, à plat : <id>.json (calage) + <id>.png, <id>_mining.png, <id>_mining_1.png, dont le casque du chef (helmet)
 assets/terrain        morceaux de l'île (gauche, 5 variantes de centre, droite) + terrain.json
 tools/extract-eyes    sépare yeux et corps d'un sprite complet (n'écrase rien sans -force)
 tools/readme-gifs     rend les GIF du README (`docs/img`) avec les vrais assets : `go run ./tools/readme-gifs` ; `-out <dossier>` ; `-dump <dossier>` écrit un PNG par image de chaque GIF
@@ -182,6 +189,7 @@ tools/gear-fx         dessine les engrenages du `/resume` : une PNG par pose dan
 tools/rock-fx         tire de rock.png les frames du cycle (réécrit `assets/fx/rock_*.png` et l'entrée `mining_rock` du manifest ; `-assets` pour la racine des assets, `-seed` pour d'autres fissures ; à relancer après retouche)
 tools/mining-gif      rend en GIF le clawd qui creuse, roche figée (`go run ./tools/mining-gif art/mining.gif`)
 tools/portaltex       recrée la texture du portail d'apparition (d'après la palette d'une image de référence, non versionnée)
+tools/hat-sync        répercute les retouches des frames de référence du minage (art/hats_wave2_mining_f0.png, _f1.png) dans les sprites et les calages des chapeaux (`-only` obligatoire, `-n` pour voir sans écrire)
 tools/dirt-tex        dessine la terre du fond des réglages, `assets/ui/dirt.png` (`go run ./tools/dirt-tex`) ; à relancer si on touche à la palette ou au tirage (un test le vérifie)
 tools/exe-icon        écrit cmd/peons/rsrc_windows_amd64.syso, l'icône de peons.exe (le clawd), liée par go build ; à relancer et à commiter quand le sprite change
 tools/soak            test de charge contre les fuites mémoire

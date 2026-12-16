@@ -1,0 +1,7 @@
+{
+  "name": "Casque de chantier",
+  "manual": false,
+  "team": true,
+  "anchor": [6, 5],
+  "mining": [8, 5]
+}

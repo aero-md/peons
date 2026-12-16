@@ -235,7 +235,7 @@ func TestRecolor(t *testing.T) {
 		}
 	}
 	for col, k := range s.kits {
-		if lampPixels(k.Helmet.Head.Image) != 2 || lampPixels(k.Helmet.Mining.Image) != 2 {
+		if lampPixels(k.Helmet.Head.Image) != 2 || lampPixels(k.Helmet.MiningAt(0).Image) != 2 {
 			t.Errorf("%v : la lampe du casque doit garder ses 2 pixels", col)
 		}
 	}
@@ -273,7 +273,7 @@ func lampX2(l avatar.Sprite) int {
 func TestChiefHelmet(t *testing.T) {
 	c, s := load(t)
 	k := s.Kit(team.Netherite)
-	helmet, side, ground := k.Helmet.Head.Image, k.Helmet.Mining.Image, k.Helmet.Ground.Image
+	helmet, side, ground := k.Helmet.Head.Image, k.Helmet.MiningAt(0).Image, k.Helmet.Ground.Image
 	find := func(ls []avatar.Sprite, img *image.NRGBA) (avatar.Sprite, bool) {
 		for _, l := range ls {
 			if l.Image == img {
@@ -342,7 +342,7 @@ func TestWorkerHasNoHelmetAndUnknownColorIsPlain(t *testing.T) {
 	ls, _ := dressed(t, c, s, "normal", 0, team.Cuivre, false)
 	k := s.Kit(team.Cuivre)
 	for _, l := range ls {
-		if l.Image == k.Helmet.Head.Image || l.Image == k.Helmet.Mining.Image || l.Image == k.Helmet.Ground.Image {
+		if l.Image == k.Helmet.Head.Image || l.Image == k.Helmet.MiningAt(0).Image || l.Image == k.Helmet.Ground.Image {
 			t.Fatal("un ouvrier ne porte pas de casque")
 		}
 	}
@@ -359,25 +359,37 @@ func TestWorkerHasNoHelmetAndUnknownColorIsPlain(t *testing.T) {
 func TestSpacingWithEquipment(t *testing.T) {
 	c, s := load(t)
 	plain := c.Spacing()
+	extras := s.Extras(true, false)
+	with := s.Spacing(true)
+	strict := avatar.Gap(append(c.Drawn(false), extras...), append(c.Drawn(false), extras...))
+	if with < plain || with > strict {
+		t.Fatalf("écart %d, hors de [%d sans équipement, %d sans aucun contact]", with, plain, strict)
+	}
+	// sans contact avec ce qui dure (corps, roche posée, bulle, panneau…)
+	steady := append(c.Drawn(true), extras...)
+	if g := avatar.Gap(steady, steady); g > with {
+		t.Fatalf("à %d, l'équipement touche ce qui dure (il faudrait %d)", with, g)
+	}
+	t.Logf("écart %d en équipe (%d sans équipement, %d sans aucun contact)", with, plain, strict)
+	if r := c.ReachWith(extras); r.Min.X > -3 {
+		t.Errorf("la pioche posée dépasse à x = -3 : reach %v", r)
+	}
+	// casque et chapeaux ne montent pas au-dessus de ce que la fenêtre garde (piston, bulle…)
 	for _, cfg := range [][2]bool{{true, false}, {false, true}, {true, true}} {
-		extras := s.Extras(cfg[0], cfg[1])
-		with := s.Spacing(cfg[0], cfg[1])
-		strict := avatar.Gap(append(c.Drawn(false), extras...), append(c.Drawn(false), extras...))
-		if with < plain || with > strict {
-			t.Fatalf("%v : écart %d, hors de [%d sans équipement, %d sans aucun contact]", cfg, with, plain, strict)
-		}
-		// sans contact avec ce qui dure (corps, roche posée, bulle, panneau…)
-		steady := append(c.Drawn(true), extras...)
-		if g := avatar.Gap(steady, steady); g > with {
-			t.Fatalf("%v : à %d, l'équipement touche ce qui dure (il faudrait %d)", cfg, with, g)
-		}
-		t.Logf("équipes %v, chapeaux %v : écart %d (%d sans équipement, %d sans aucun contact)", cfg[0], cfg[1], with, plain, strict)
-		if r := c.ReachWith(extras); cfg[0] && r.Min.X > -3 {
-			t.Errorf("la pioche posée dépasse à x = -3 : reach %v", r)
-		}
-		// casque et chapeaux ne montent pas au-dessus de ce que la fenêtre garde (piston, bulle…)
-		if r := c.ReachWith(extras); -r.Min.Y > c.Height() {
+		if r := c.ReachWith(s.Extras(cfg[0], cfg[1])); -r.Min.Y > c.Height() {
 			t.Errorf("%v : l'équipement monte à %d px, la fenêtre en garde %d", cfg, -r.Min.Y, c.Height())
 		}
 	}
+}
+
+// Les chapeaux n'écartent pas les clawd (15/12/2026) : un chapeau large peut frôler la
+// bulle de sommeil ou le panneau du voisin, qui passent devant lui ; avec ou sans
+// équipe, l'écart ne dépend que des équipes.
+func TestHatsDoNotWidenSpacing(t *testing.T) {
+	c, s := load(t)
+	if s.Spacing(false) != c.Spacing() {
+		t.Errorf("sans équipe : %d, attendu l'écart classique %d", s.Spacing(false), c.Spacing())
+	}
+	wide := avatar.Gap(append(c.Drawn(true), s.Extras(false, true)...), s.Extras(false, true))
+	t.Logf("écart qu'il faudrait pour que les chapeaux ne frôlent rien : %d (retenu : %d)", wide, c.Spacing())
 }

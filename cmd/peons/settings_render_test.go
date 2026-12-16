@@ -198,6 +198,9 @@ func TestDetailPanelFolds(t *testing.T) {
 // survoler la case, non. Île cachée : « Taille de l'île automatique », « Sections » et
 // « Toujours afficher » sont grisées et ne répondent plus, leur bulle reste lisible.
 func TestOptionInfo(t *testing.T) {
+	old := hatsEnabled
+	t.Cleanup(func() { hatsEnabled = old })
+	hatsEnabled = false
 	{ // chapeaux désactivés (hatsEnabled) : pas de case « Chapeau automatique »
 		a := testApp(t, prefs.Prefs{})
 		a.ov, a.cfg, a.tipSize = &fakeOverlay{}, mood.DefaultConfig, 1
@@ -215,7 +218,6 @@ func TestOptionInfo(t *testing.T) {
 		s.closeFaces()
 	}
 	hatsEnabled = true
-	t.Cleanup(func() { hatsEnabled = false })
 	for _, c := range []struct{ label, info string }{
 		{"Toujours afficher", "Affiche l'île, vide, même sans session."},
 		{"Chapeau automatique", "À son apparition, un clawd a un chapeau aléatoire."},

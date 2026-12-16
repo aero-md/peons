@@ -23,13 +23,12 @@ import (
 // désactiver laisse les chapeaux en place. Une session explicitement nue est notée avec
 // un chapeau vide (hats[id] == ""), pour ne pas en recevoir un plus tard.
 
-// hatsEnabled : les chapeaux choisis à la main ou automatiques. Désactivés le 15/12/2026
-// en attendant qu'ils soient finis (variantes de minage) : ni « Chapeau » dans le menu du
-// clic droit, ni case « Chapeau automatique » dans les réglages, ni chapeau attribué ou
-// dessiné (une sauvegarde hats.json est gardée telle quelle). Le casque du chef n'en
-// dépend pas. Les démos -hats et -hat les réactivent, pour les vérifier. À passer à true
-// pour tout activer.
-var hatsEnabled = false
+// hatsEnabled : les chapeaux choisis à la main ou automatiques. Activés le 16/12/2026 avec
+// leurs variantes de minage (désactivés en v0.1.13). À false : ni « Chapeau » dans le menu
+// du clic droit, ni case « Chapeau automatique » dans les réglages, ni chapeau attribué
+// ou dessiné (une sauvegarde hats.json est gardée telle quelle) ; le casque du chef n'en
+// dépend pas, et les démos -hats et -hat les réactivent.
+var hatsEnabled = true
 
 // hatsFileState : le contenu de hats.json.
 type hatsFileState struct {

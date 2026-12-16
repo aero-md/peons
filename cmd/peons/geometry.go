@@ -24,7 +24,7 @@ func crowdOf(c *avatar.Character) crowd { return crowd{slot: c.Spacing(), reach:
 // dressedCrowd : l'écart quand l'équipement est là (teams : la pioche tenue ou posée
 // dépasse à gauche du corps, le casque au-dessus de la tête ; hats : les chapeaux).
 func dressedCrowd(c *avatar.Character, kit *equip.Set, teams, hats bool) crowd {
-	return crowd{slot: kit.Spacing(teams, hats), reach: c.ReachWith(kit.Extras(teams, hats))}
+	return crowd{slot: kit.Spacing(teams), reach: c.ReachWith(kit.Extras(teams, hats))}
 }
 
 // crowdsOf : les écarts de chaque équipement, par crowdKey.

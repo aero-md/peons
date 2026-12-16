@@ -116,7 +116,7 @@ func load() *world {
 	w.slot, w.reach = w.char.Spacing(), w.char.Reach()
 	w.kit, err = equip.Load(assets.FS, w.char)
 	must(err)
-	w.teamSlot, w.teamReach = w.kit.Spacing(true, false), w.char.ReachWith(w.kit.Extras(true, false))
+	w.teamSlot, w.teamReach = w.kit.Spacing(true), w.char.ReachWith(w.kit.Extras(true, false))
 	ls, err := w.char.Layers("normal", w.char.At("normal", 0), "neutral")
 	must(err)
 	w.bodyTop = ls[0].Image.Bounds().Dy()

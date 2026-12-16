@@ -1429,27 +1429,40 @@ func (a *app) click(x, y float32) {
 // layout renvoie les calques affichés maintenant pour la vue, placés à l'écran
 // (pixels) ; pour un bonhomme qui s'en va, sa désagrégation.
 func (a *app) layout(i int, v *view) []placed {
+	out, _ := a.layoutParts(i, v)
+	return out
+}
+
+// layoutParts : layout, et l'indice du premier calque « de devant » (particules des
+// sous-agents, effets du corps, engrenages). L'overlay dessine en deux passes (Draw) :
+// d'abord corps, yeux et équipement de tous les bonhommes, puis ce qui est devant pour
+// tous. Ainsi la bulle de sommeil, le panneau, la roche ou le piston d'un bonhomme passent
+// devant le chapeau de son voisin quand ils se croisent, plutôt que d'écarter tout le
+// monde (accepté par l'utilisateur le 15/12/2026). Désagrégation, portail et explosion
+// sont tout entiers devant : leurs pixels volent au-dessus des voisins.
+func (a *app) layoutParts(i int, v *view) (out []placed, front int) {
 	if !v.dying.IsZero() {
-		return a.dustLayer(i, v)
+		return a.dustLayer(i, v), 0
 	}
 	if !v.born.IsZero() {
-		return a.portalLayer(i, v)
+		return a.portalLayer(i, v), 0
 	}
 	if v.burst != nil {
-		return a.burstLayer(i, v)
+		return a.burstLayer(i, v), 0
 	}
 	ls, k, err := a.dress(v)
 	if err != nil {
 		panic(err)
 	}
-	// le corps et ses yeux (et l'équipement d'une équipe), les particules des sous-agents
-	// au-dessus de la tête, puis les effets du corps : ce qui monte jusqu'aux particules
-	// (panneau d'attente, bulle, piston, roche qui retombe) passe devant elles. Le corps
-	// reste le premier calque (l'étiquette s'y ancre), les engrenages du /resume le dernier.
+	// le corps et ses yeux (et l'équipement, chapeau compris), les particules des
+	// sous-agents au-dessus de la tête, puis les effets du corps : ce qui monte jusqu'aux
+	// particules (panneau d'attente, bulle, piston, roche qui retombe) passe devant elles.
+	// Le corps reste le premier calque (l'étiquette s'y ancre), les engrenages du /resume
+	// le dernier.
 	ps := a.place(i, ls)
-	out := make([]placed, 0, len(ps)+len(v.particles)+1)
+	out = make([]placed, 0, len(ps)+len(v.particles)+1)
 	out = append(append(append(out, ps[:k]...), v.particles...), ps[k:]...)
-	return append(out, a.gearLayer(i, v)...)
+	return append(out, a.gearLayer(i, v)...), k
 }
 
 // place positionne des calques dans l'emplacement i : l'image du corps (premier

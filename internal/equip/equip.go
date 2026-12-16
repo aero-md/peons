@@ -322,7 +322,7 @@ func (s *Set) Dress(body string, frame int, ls []avatar.Sprite, o Outfit) (out [
 		// sur la tête : l'ancre du chapeau sur la rangée du haut de la tête, à l'aplomb des yeux
 		v := hat.Head
 		if body == "mining" {
-			v = hat.Mining
+			v = hat.MiningAt(frame)
 		}
 		if frame >= 0 && frame < len(b.Frames) && b.Frames[frame].Eyes != nil {
 			at := image.Pt(b.Frames[frame].Eyes.X, s.headTop(img)).Sub(v.Anchor)
@@ -344,12 +344,15 @@ func (s *Set) Dress(body string, frame int, ls []avatar.Sprite, o Outfit) (out [
 	return out, fx
 }
 
-// Spacing : l'écart entre deux clawd quand l'équipement est là (teams : des équipes,
-// pioches et casques ; hats : des chapeaux). Comme sans équipement, rien ne se touche,
-// sauf l'équipement et les éclats ou la chute de la roche du voisin : un contact d'un
-// instant, accepté par l'utilisateur le 05/12/2026 plutôt que d'écarter tout le monde de 4 px.
-func (s *Set) Spacing(teams, hats bool) int {
-	extra := s.Extras(teams, hats)
+// Spacing : l'écart entre deux clawd quand des équipes sont là (pioches et casques).
+// Comme sans équipement, rien ne se touche, sauf l'équipement et les éclats ou la chute de
+// la roche du voisin : un contact d'un instant, accepté par l'utilisateur le 05/12/2026
+// plutôt que d'écarter tout le monde de 4 px. Les chapeaux n'y comptent pas : un chapeau
+// large peut frôler la bulle de sommeil ou le panneau du voisin, qui passent devant lui
+// (accepté le 15/12/2026, voir cmd/peons layoutParts) ; seule la fenêtre s'agrandit pour
+// les contenir (Extras).
+func (s *Set) Spacing(teams bool) int {
+	extra := s.Extras(teams, false)
 	steady := append(s.char.Drawn(true), extra...)
 	return max(s.char.Spacing(), avatar.Gap(steady, extra), avatar.Gap(extra, steady))
 }

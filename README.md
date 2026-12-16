@@ -170,6 +170,7 @@ Le clic attend le délai du double-clic de Windows (500 ms par défaut) avant d'
 Un clic droit sur un bonhomme ouvre son menu, dans le style de l'étiquette (qui reste affichée tant qu'il est ouvert) :
 
 - **Terminer la session** : un premier clic demande confirmation, le second ferme Claude Code et tout ce qu'il a lancé (shells, serveurs MCP, processus en arrière-plan). Le bonhomme part aussitôt. La session reste reprenable avec `/resume` ;
+- **Chapeau** : de quoi reconnaître tes sessions d'un coup d'œil. Un sous-menu avec 14 chapeaux (béret, couronne, sombrero, casque viking, bouffon…), que le bonhomme garde au `/resume` et au `/clear` et d'un lancement à l'autre ; il les pose devant lui pour dormir, et un chef d'équipe porte son casque à la place ;
 - **Options** : les réglages, ce bonhomme choisi, sans passer par un clic qui mettrait son terminal au premier plan.
 
 Le menu se ferme quand la souris s'en éloigne, ou au clic sur l'île.
@@ -178,7 +179,7 @@ Le menu se ferme quand la souris s'en éloigne, ou au clic sur l'île.
 
 Un double-clic sur l'île (ou « Options » dans le clic droit, ou « Réglages » dans le menu de l'icône de la zone de notification) ouvre une vraie fenêtre de réglages, sur la terre de l'île :
 
-- **Affichage** : la taille des clawd (de 1× à 8×, réduite toute seule tant qu'ils ne tiennent pas dans la largeur de l'écran), celle de l'étiquette de survol (de 1× à 4× par quarts, à part), l'île, qui grandit toute seule avec le nombre de bonhommes (50 affichés au plus), ou que tu peux fixer à la main, ou carrément cacher, et « toujours afficher » l'île, même quand aucune session n'est ouverte. Survoler un réglage (ou sa pastille ⓘ) l'explique ;
+- **Affichage** : la taille des clawd (de 1× à 8×, réduite toute seule tant qu'ils ne tiennent pas dans la largeur de l'écran), celle de l'étiquette de survol (de 1× à 4× par quarts, à part), l'île, qui grandit toute seule avec le nombre de bonhommes (50 affichés au plus), ou que tu peux fixer à la main, ou carrément cacher, « toujours afficher » l'île, même quand aucune session n'est ouverte, et le « chapeau automatique », qui coiffe chaque nouveau bonhomme d'un chapeau au hasard (pas deux pareils tant qu'il en reste de libres). Survoler un réglage (ou sa pastille ⓘ) l'explique ;
 - **Comportement** : la durée des humeurs, content, neutre, triste ;
 - la liste des sessions et le détail de celle que tu as choisie.
 
