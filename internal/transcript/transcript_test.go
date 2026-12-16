@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -83,9 +84,74 @@ func TestWindowFor(t *testing.T) {
 		{"claude-opus-4-5[1m]", 1000, LargeWindow},
 		{"claude-sonnet-4", 250_000, LargeWindow}, // déjà au-delà de 200 000 : c'est une fenêtre d'un million
 		{"", 0, DefaultWindow},
+		// le journal n'a jamais « [1m] » : c'est le tableau qui sait
+		{"claude-opus-5-5", 1000, LargeWindow},
+		{"claude-haiku-4-5-20251001", 1000, DefaultWindow},
+		{"global.anthropic.claude-fable-5-2", 1000, LargeWindow},
+		{"claude-inconnu-9", 1000, DefaultWindow},
 	} {
 		if got := WindowFor(tt.model, tt.tokens); got != tt.want {
 			t.Errorf("WindowFor(%q, %d) = %d, attendu %d", tt.model, tt.tokens, got, tt.want)
+		}
+	}
+}
+
+// Le réglage manuel passe avant le tableau et « [1m] », et reste corrigé par l'usage.
+func TestWindowOverrides(t *testing.T) {
+	t.Cleanup(func() { SetOverrides(nil) })
+	SetOverrides(map[string]int{"Claude-Opus-5-5[1m]": DefaultWindow, "claude-inconnu-9": 500_000, "claude-x": 0})
+	for _, tt := range []struct {
+		model  string
+		tokens int
+		want   int
+	}{
+		{"claude-opus-5-5", 1000, DefaultWindow},
+		{"claude-opus-5-5[1m]", 1000, DefaultWindow},
+		{"claude-opus-5-5", 300_000, LargeWindow},
+		{"claude-inconnu-9", 1000, 500_000},
+		{"claude-x", 1000, DefaultWindow}, // une valeur nulle est ignorée
+	} {
+		if got := WindowFor(tt.model, tt.tokens); got != tt.want {
+			t.Errorf("WindowFor(%q, %d) = %d, attendu %d", tt.model, tt.tokens, got, tt.want)
+		}
+	}
+	got := Listed([]string{"claude-opus-5-5", "claude-zeta-1-20260101", "<synthetic>"})
+	if got[0] != Known[0].Model || slices.Contains(got, "claude-opus-4") || slices.Contains(got, "<synthetic>") {
+		t.Errorf("Listed : %v", got)
+	}
+	tail := got[len(got)-2:]
+	if tail[0] != "claude-inconnu-9" || tail[1] != "claude-zeta-1" {
+		t.Errorf("Listed : modèles hors tableau %v, attendu réglé puis vu, triés", tail)
+	}
+}
+
+// Un modèle retiré quitte la liste, même vu dans une session, et le tableau l'ignore.
+func TestHidden(t *testing.T) {
+	t.Cleanup(func() { SetHidden(nil) })
+	SetHidden([]string{"claude-opus-5-5[1m]", "claude-zeta-1"})
+	if !Hidden("claude-opus-5-5") || Hidden("claude-opus-5") {
+		t.Error("Hidden : forme canonique attendue")
+	}
+	if got := Listed([]string{"claude-zeta-1", "claude-opus-5-5"}); slices.Contains(got, "claude-opus-5-5") || slices.Contains(got, "claude-zeta-1") {
+		t.Errorf("Listed : %v", got)
+	}
+	if w := WindowFor("claude-opus-5-5", 1000); w != DefaultWindow {
+		t.Errorf("retiré : %d, attendu %d", w, DefaultWindow)
+	}
+	if w := WindowFor("claude-opus-5-5", 300_000); w != LargeWindow {
+		t.Errorf("retiré, au-delà de 200K : %d, attendu %d", w, LargeWindow)
+	}
+}
+
+func TestCanonical(t *testing.T) {
+	for in, want := range map[string]string{
+		"claude-opus-5-5[1m]":                      "claude-opus-5-5",
+		"anthropic.claude-haiku-4-5-20251001-v1:0": "claude-haiku-4-5",
+		"claude-opus-4-5@20251101":                 "claude-opus-4-5",
+		" Claude-Sonnet-5 ":                        "claude-sonnet-5",
+	} {
+		if got := Canonical(in); got != want {
+			t.Errorf("Canonical(%q) = %q, attendu %q", in, got, want)
 		}
 	}
 }

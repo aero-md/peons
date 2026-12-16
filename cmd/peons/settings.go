@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/math/fixed"
@@ -176,6 +177,148 @@ type settings struct {
 	legacyHook string  // ancien hook de peons trouvé dans settings.json, ou ""
 	info       infoTip // la bulle de la pastille « i » survolée, refaite à chaque build
 	lastInfo   infoTip // celle du build d'avant : son survol la garde ouverte
+
+	edit textEdit // la saisie au clavier en cours (un seul champ à la fois)
+}
+
+// textEdit : un champ en cours de saisie. Le caret est toujours au bout du texte.
+type textEdit struct {
+	key    string // le champ (voir field) ; "" : aucune saisie
+	text   string
+	fresh  bool                   // la première frappe remplace le texte (il est « sélectionné »)
+	bad    bool                   // la dernière validation a été refusée
+	digits int                    // > 0 : un nombre, de ce nombre de chiffres au plus, groupés par trois à l'affichage
+	box    image.Rectangle        // le champ dessiné, en coordonnées du contenu (refait à chaque build)
+	commit func(text string) bool // applique le texte ; faux : refusé, la saisie continue
+}
+
+// maxEditLen : la longueur maximale d'une saisie, en caractères.
+const maxEditLen = 48
+
+// beginEdit ouvre la saisie du champ key, avec text pour départ. fresh : la première
+// frappe le remplace.
+func (s *settings) beginEdit(key, text string, fresh bool, commit func(string) bool) {
+	s.edit = textEdit{key: key, text: text, fresh: fresh, commit: commit}
+}
+
+// cancelEdit ferme la saisie sans rien appliquer.
+func (s *settings) cancelEdit() { s.edit = textEdit{} }
+
+// commitEdit applique la saisie : fermée si le texte est accepté, gardée ouverte
+// (et signalée) sinon. Dit si elle a été acceptée.
+func (s *settings) commitEdit() bool {
+	e := s.edit
+	if e.key == "" {
+		return true
+	}
+	s.edit = textEdit{}
+	if e.commit != nil && !e.commit(strings.TrimSpace(e.text)) {
+		if s.edit.key == "" { // commit n'a pas ouvert d'autre saisie : on garde celle-ci
+			e.bad, e.fresh = true, false
+			s.edit = e
+		}
+		return false
+	}
+	return true
+}
+
+// typeChar reçoit un caractère tapé (WM_CHAR) : Entrée valide, Retour arrière efface.
+func (s *settings) typeChar(c rune) {
+	if s.edit.key == "" {
+		return
+	}
+	switch {
+	case c == '\r':
+		s.commitEdit()
+		return
+	case c == '\b':
+		if s.edit.fresh {
+			s.edit.text = ""
+		} else if r := []rune(s.edit.text); len(r) > 0 {
+			s.edit.text = string(r[:len(r)-1])
+		}
+	case c < ' ' || c == 0x7f || c >= 0xd800 && c < 0xe000: // contrôles, moitiés de surrogates
+		return
+	case s.edit.digits > 0 && (c < '0' || c > '9'): // un nombre : rien que des chiffres
+		return
+	default:
+		if s.edit.fresh {
+			s.edit.text = ""
+		}
+		limit := maxEditLen
+		if s.edit.digits > 0 {
+			limit = s.edit.digits
+		}
+		if len([]rune(s.edit.text)) < limit {
+			s.edit.text += string(c)
+		}
+	}
+	s.edit.fresh, s.edit.bad = false, false
+}
+
+// digitGap : l'écart entre deux groupes de trois chiffres d'un nombre saisi, en pixels
+// d'art (un demi-caractère). Il n'est que dessiné : le texte n'a pas d'espace.
+const digitGap = 4
+
+// digitGroups coupe une suite de chiffres en groupes de trois, depuis la droite :
+// « 1000000 » → « 1 », « 000 », « 000 ».
+func digitGroups(s string) []string {
+	var out []string
+	for head := len(s) % 3; s != ""; head = 3 {
+		if head == 0 {
+			head = 3
+		}
+		out, s = append(out, s[:head]), s[head:]
+	}
+	return out
+}
+
+// field dessine le champ de saisie en cours dans r : un creux au cadre orangé (ambre si
+// la dernière validation a été refusée), le texte et le caret ; un texte trop long
+// montre sa fin, un nombre a ses chiffres groupés par trois. Un clic dans le champ ne
+// va pas à ce qu'il couvre.
+func (s *settings) field(r image.Rectangle) {
+	s.edit.box = r
+	edge := colAccent
+	if s.edit.bad {
+		edge = colAmber
+	}
+	s.fillRect(r, colWell)
+	s.frameRect(r, edge)
+	pad := s.p(4)
+	caretW := s.k
+	room := r.Dx() - 2*pad - caretW - s.k
+	parts := []string{s.edit.text}
+	if s.edit.digits > 0 {
+		parts = digitGroups(s.edit.text)
+	} else {
+		for parts[0] != "" && s.measure(parts[0], styleBody) > room {
+			_, n := utf8.DecodeRuneInString(parts[0])
+			parts[0] = parts[0][n:]
+		}
+	}
+	width := 0
+	for i, p := range parts {
+		if i > 0 {
+			width += s.p(digitGap)
+		}
+		width += s.measure(p, styleBody)
+	}
+	cell := s.lineH(styleBody) - s.p(2)
+	ty := r.Min.Y + (r.Dy()-cell)/2
+	x := r.Min.X + pad
+	if s.edit.fresh && width > 0 { // « sélectionné » : sur fond orangé, comme une sélection
+		s.fillRect(image.Rect(x-s.k, ty, x+width+s.k, ty+cell), colRule)
+	}
+	for i, p := range parts {
+		if i > 0 {
+			x += s.p(digitGap)
+		}
+		x += s.text(x, ty, p, styleBody, colText)
+	}
+	cx := x + s.k
+	s.fillRect(image.Rect(cx, ty+s.p(1), cx+caretW, ty+cell-s.p(1)), colText)
+	s.onClick(r, func() {})
 }
 
 // pixelUnit : pixels d'écran par pixel d'art des réglages, l'échelle de l'écran
@@ -252,7 +395,12 @@ func (s *settings) release(x, y int) {
 		}
 		return
 	}
-	pt := image.Pt(x, y+s.scroll) // coordonnées du contenu (défilement inclus)
+	pt := image.Pt(x, y+s.scroll)               // coordonnées du contenu (défilement inclus)
+	if s.edit.key != "" && !pt.In(s.edit.box) { // un clic ailleurs valide la saisie, ou l'abandonne si elle est refusée
+		if !s.commitEdit() {
+			s.cancelEdit()
+		}
+	}
 	for i := len(s.hits) - 1; i >= 0; i-- {
 		if pt.In(s.hits[i].r) {
 			s.hits[i].act()
@@ -739,6 +887,7 @@ func (s *settings) sliderInfo(y int, key, name, info, value string, n, at int, s
 func (s *settings) build(now time.Time) (height int) {
 	a := s.a
 	s.ops, s.hits, s.sliders, s.info = s.ops[:0], s.hits[:0], s.sliders[:0], infoTip{}
+	s.edit.box = image.Rectangle{} // reposé par field si le champ est toujours là
 	x0, xr := s.p(setM), s.p(setW-setM)
 
 	// sous l'en-tête fixe (le titre, la croix : header), qui couvre le haut du contenu
@@ -894,6 +1043,12 @@ func (s *settings) build(now time.Time) (height int) {
 			}
 		}
 		y = s.endPanel(panel, y)
+	}
+
+	// --- Paramètres avancés, repliés par défaut (ctxwindow.go)
+	y = s.advanced(y, all)
+	if s.edit.key != "" && s.edit.box.Empty() { // son champ a disparu (panneau replié…) : la saisie aussi
+		s.cancelEdit()
 	}
 
 	// --- Pied, sur la terre

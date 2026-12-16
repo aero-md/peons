@@ -33,6 +33,7 @@ import (
 	"peons/internal/snap"
 	"peons/internal/team"
 	"peons/internal/terrain"
+	"peons/internal/transcript"
 )
 
 var opt struct {
@@ -284,6 +285,8 @@ func runApp() {
 		start:     time.Now(),
 	}
 	a.prefs, _ = prefs.Load()
+	transcript.SetOverrides(a.prefs.ContextWindows)
+	transcript.SetHidden(a.prefs.HiddenModels)
 	if m := a.prefs.HappyMin; m > 0 && !explicit["happy"] {
 		a.cfg.HappyFor = time.Duration(m) * time.Minute
 	}

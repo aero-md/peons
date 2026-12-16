@@ -448,9 +448,14 @@ func (sess *Session) AgentStates(now time.Time, parentIdle bool) []AgentState {
 // Context donne le remplissage du contexte de la session, lu dans son journal.
 // Le journal n'est relu que s'il a changé (taille ou date) depuis la dernière fois :
 // consulter le contexte à chaque rafraîchissement d'une étiquette ne coûte qu'un stat.
+// La fenêtre est recalculée à chaque appel : un réglage changé s'applique aussitôt.
 func (sess *Session) Context() (transcript.Usage, bool) {
 	sess.refresh()
-	return sess.usage, sess.usageOK
+	u := sess.usage
+	if sess.usageOK {
+		u.Window = transcript.WindowFor(u.Model, u.Tokens)
+	}
+	return u, sess.usageOK
 }
 
 // Title donne le titre de la session, celui que Claude Code montre dans l'onglet

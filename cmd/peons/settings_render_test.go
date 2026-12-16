@@ -5,6 +5,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"peons/internal/mood"
 	"peons/internal/prefs"
 	"peons/internal/session"
+	"peons/internal/transcript"
 )
 
 // La fenêtre de réglages se compose hors écran (sans fenêtre Windows) à 1× et 2× :
@@ -115,10 +118,11 @@ func TestDetailPanelFolds(t *testing.T) {
 		s.backdrop = toCanvas(blurTile(tex, dirtScale, dirtBlur*dirtScale), 1)
 	}
 
-	// fold : le texte du bouton ("−" ou "+") s'il y en a un, et s'il y a la ligne « État »
+	// fold : le texte du premier bouton ("−" ou "+"), celui du détail (les paramètres
+	// avancés, repliables aussi, viennent après), et s'il y a la ligne « État »
 	fold := func() (label string, at image.Point, rows bool) {
 		for _, o := range s.ops {
-			if o.kind == opText && (o.text == "−" || o.text == "+") {
+			if o.kind == opText && (o.text == "−" || o.text == "+") && label == "" {
 				label, at = o.text, o.r.Min
 			}
 			rows = rows || o.kind == opText && o.text == "État"
@@ -403,6 +407,261 @@ func TestSettingsHeader(t *testing.T) {
 	s.release(c.Min.X+c.Dx()/2, c.Min.Y+c.Dy()/2)
 	if pendingActions.Swap(0)&actCloseSettings == 0 {
 		t.Fatal("la croix ferme la fenêtre")
+	}
+}
+
+// « Paramètres avancés » : replié par défaut ; déplié, le tableau des fenêtres de
+// contexte montre les modèles connus et ceux des sessions. Un clic sur une ligne passe
+// à la valeur suivante, retenue dans prefs.json et appliquée aussitôt ; revenir à la
+// valeur d'origine efface le réglage.
+func TestAdvancedContextWindows(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	t.Cleanup(func() { transcript.SetOverrides(nil); transcript.SetHidden(nil) })
+	a := testApp(t, prefs.Prefs{})
+	a.ov, a.cfg, a.tipSize = &fakeOverlay{}, mood.DefaultConfig, 1
+	s := &settings{a: a, k: 1}
+	if err := s.loadFaces(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.closeFaces()
+	s.W = s.p(setW)
+	find := func(text string) (image.Point, bool) {
+		for _, o := range s.ops {
+			if o.kind == opText && o.text == text {
+				return o.r.Min, true
+			}
+		}
+		return image.Point{}, false
+	}
+	s.build(time.Now())
+	if _, ok := find("claude-opus-5-5"); ok {
+		t.Fatal("replié par défaut : pas de tableau")
+	}
+	title, ok := find("PARAMÈTRES AVANCÉS")
+	if !ok {
+		t.Fatal("pas de panneau « Paramètres avancés »")
+	}
+	// le bouton + sur la ligne du titre
+	for _, h := range s.hits {
+		if h.r.Dx() == s.p(foldBox) && h.r.Min.Y <= title.Y+s.p(8) && h.r.Max.Y >= title.Y {
+			h.act()
+		}
+	}
+	if !a.prefs.AdvancedOpen {
+		t.Fatal("le + n'a pas déplié les paramètres avancés")
+	}
+	render := func(name string) {
+		s.H = s.build(time.Now()) // tout visible : pas de défilement
+		s.build(time.Now())       // le cadre de la fenêtre, à cette hauteur
+		s.canvas = image.NewRGBA(image.Rect(0, 0, s.W, s.H))
+		s.paint(0)
+		savePreview(t, s, name)
+	}
+	render("settings-advanced.png")
+	row, ok := find("opus-5-5")
+	if !ok {
+		t.Fatal("opus-5-5 absent du tableau")
+	}
+	if _, ok := find("opus-4"); ok {
+		t.Error("un modèle retiré n'est pas proposé")
+	}
+	if w := transcript.WindowFor("claude-opus-5-5", 1000); w != transcript.LargeWindow {
+		t.Fatalf("Opus 5.5 : %d, attendu un million par défaut", w)
+	}
+	typed := func(text string) {
+		for _, c := range text {
+			s.typeChar(c)
+		}
+		s.typeChar('\r')
+		s.build(time.Now())
+	}
+
+	// un clic sur la ligne ouvre la saisie, valeur sélectionnée : la frappe la remplace
+	s.release(row.X+s.p(4), row.Y+s.p(4))
+	if s.edit.key != editWindowOf+"claude-opus-5-5" || s.edit.text != "1000000" || !s.edit.fresh {
+		t.Fatalf("saisie %+v, attendu celle d'opus-5-5, « 1000000 » sélectionné", s.edit)
+	}
+	render("settings-advanced-select.png")
+	for _, c := range "k3x5 0,5.0-0" { // seuls les chiffres entrent ; une lettre ne vide pas la sélection
+		s.typeChar(c)
+		if c == 'k' && (s.edit.text != "1000000" || !s.edit.fresh) {
+			t.Fatalf("une lettre a touché la saisie : %+v", s.edit)
+		}
+	}
+	if s.edit.text != "350500" {
+		t.Fatalf("saisie %q, attendu 350500", s.edit.text)
+	}
+	render("settings-advanced-edit.png")
+	var drawn []string
+	for _, o := range s.ops {
+		if o.kind == opText && o.r.Min.In(s.edit.box) { // o.r est vide : In le dirait dans tout rectangle
+			drawn = append(drawn, o.text)
+		}
+	}
+	if len(drawn) != 2 || drawn[0] != "350" || drawn[1] != "500" {
+		t.Errorf("champ : %q, attendu les groupes « 350 » « 500 »", drawn)
+	}
+	s.typeChar('\r')
+	if s.edit.key != "" {
+		t.Fatalf("Entrée : saisie toujours ouverte %+v", s.edit)
+	}
+	if w := transcript.WindowFor("claude-opus-5-5", 1000); w != 350_500 {
+		t.Errorf("après saisie : %d, attendu 350500", w)
+	}
+	if saved, ok := prefs.Load(); !ok || saved.ContextWindows["claude-opus-5-5"] != 350_500 {
+		t.Errorf("réglage non retenu dans prefs.json : %+v", saved.ContextWindows)
+	}
+	s.build(time.Now())
+	if p, _ := find("opus-5-5"); p != row {
+		t.Errorf("la ligne a bougé : %v puis %v", row, p)
+	}
+	for _, o := range s.ops {
+		if o.kind == opText && o.text == "opus-5-5" && o.col != colAccent {
+			t.Error("réglé à la main : le modèle doit passer en orange")
+		}
+	}
+
+	// une saisie refusée reste ouverte, signalée ; Échap (cancelEdit) l'abandonne
+	if p, _ := find("350K"); p.Y != row.Y {
+		t.Error("350 500 s'affiche « 350K »")
+	}
+	s.release(row.X+s.p(4), row.Y+s.p(4))
+	typed("5")
+	if !s.edit.bad || transcript.WindowFor("claude-opus-5-5", 1000) != 350_500 {
+		t.Errorf("« 5 » : saisie %+v, fenêtre %d", s.edit, transcript.WindowFor("claude-opus-5-5", 1000))
+	}
+	s.cancelEdit()
+
+	// ajouter un modèle : son nom, puis sa fenêtre
+	add, ok := find("+ Ajouter un modèle")
+	if !ok {
+		t.Fatal("pas de case « + Ajouter un modèle »")
+	}
+	s.release(add.X+s.p(2), add.Y+s.p(2))
+	if s.edit.key != editAddModel || s.edit.text != "claude-" {
+		t.Fatalf("ajout : saisie %+v", s.edit)
+	}
+	typed("test-9[1m]")
+	if s.edit.key != editWindowOf+"claude-test-9" {
+		t.Fatalf("après le nom : saisie %+v, attendu la fenêtre de claude-test-9", s.edit)
+	}
+	typed("1250000")
+	if w := transcript.WindowFor("claude-test-9", 0); w != 1_250_000 {
+		t.Errorf("modèle ajouté : %d, attendu 1250000", w)
+	}
+	if _, ok := find("1M25"); !ok {
+		t.Error("1 250 000 s'affiche « 1M25 »")
+	}
+	if _, ok := find("test-9"); !ok {
+		t.Error("le modèle ajouté n'est pas dans le tableau")
+	}
+	render("settings-advanced-added.png")
+
+	// × : chaque ligne a le sien ; il retire le modèle, réglé ou non, connu ou ajouté
+	for _, m := range []string{"opus-5-5", "test-9", "haiku-4-5"} {
+		p, ok := find(m)
+		if !ok {
+			t.Fatalf("%s absent avant le ×", m)
+		}
+		removed := false
+		for _, o := range s.ops {
+			if o.kind == opText && o.text == "×" && o.r.Min.Y == p.Y && o.r.Min.X > p.X && o.r.Min.X-p.X < s.p(210) {
+				s.release(o.r.Min.X+s.p(1), o.r.Min.Y+s.p(2))
+				removed = true
+				break
+			}
+		}
+		s.build(time.Now())
+		if _, ok := find(m); !removed || ok {
+			t.Errorf("× : %s doit quitter la liste", m)
+		}
+	}
+	if a.prefs.ContextWindows != nil {
+		t.Errorf("après les ×, réglages %v, attendu aucun", a.prefs.ContextWindows)
+	}
+	if !slices.Equal(a.prefs.HiddenModels, []string{"claude-opus-5-5", "claude-test-9", "claude-haiku-4-5"}) {
+		t.Errorf("modèles retirés %v", a.prefs.HiddenModels)
+	}
+	if w := transcript.WindowFor("claude-opus-5-5", 1000); w != transcript.DefaultWindow {
+		t.Errorf("opus-5-5 retiré : %d, attendu la fenêtre d'un modèle inconnu", w)
+	}
+	render("settings-advanced-removed.png")
+
+	// le rajouter le remet, à sa valeur du tableau
+	add, _ = find("+ Ajouter un modèle")
+	s.release(add.X+s.p(2), add.Y+s.p(2))
+	typed("opus-5-5")
+	s.cancelEdit() // la saisie de sa fenêtre, ouverte d'elle-même
+	s.build(time.Now())
+	if _, ok := find("opus-5-5"); !ok || transcript.WindowFor("claude-opus-5-5", 1000) != transcript.LargeWindow {
+		t.Errorf("opus-5-5 rajouté : listé %v, fenêtre %d", ok, transcript.WindowFor("claude-opus-5-5", 1000))
+	}
+	if slices.Contains(a.prefs.HiddenModels, "claude-opus-5-5") {
+		t.Error("rajouté, opus-5-5 ne doit plus être retiré")
+	}
+}
+
+// La pastille « i » du tableau porte son explication : plus de texte d'aide dans le panneau.
+func TestAdvancedInfo(t *testing.T) {
+	a := testApp(t, prefs.Prefs{AdvancedOpen: true})
+	a.ov, a.cfg, a.tipSize = &fakeOverlay{}, mood.DefaultConfig, 1
+	s := &settings{a: a, k: 1}
+	if err := s.loadFaces(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.closeFaces()
+	s.W = s.p(setW)
+	s.build(time.Now())
+	var label image.Point
+	for _, o := range s.ops {
+		if o.kind == opText && o.text == "Fenêtre de contexte par modèle" {
+			label = o.r.Min
+		}
+		if o.kind == opText && strings.Contains(o.text, "journal") {
+			t.Errorf("l'explication est dans le panneau : %q", o.text)
+		}
+	}
+	s.mouse, s.hasMouse = label.Add(image.Pt(4, 4)), true
+	s.build(time.Now())
+	if s.info.text != ctxWindowInfo {
+		t.Fatalf("survol du libellé : bulle %q", s.info.text)
+	}
+	h := s.build(time.Now())
+	s.canvas = image.NewRGBA(image.Rect(0, 0, s.W, h))
+	s.H = h
+	s.build(time.Now())
+	s.paint(0)
+	savePreview(t, s, "settings-advanced-info.png")
+}
+
+func TestParseWindow(t *testing.T) {
+	for in, want := range map[string]int{"400000": 400_000, "1000000": 1_000_000, "010000": 10_000, "100000000": 100_000_000} {
+		if got, ok := parseWindow(in); !ok || got != want {
+			t.Errorf("parseWindow(%q) = %d, %v ; attendu %d", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"", "350k", "1.5M", "400 000", "-10000", "+10000", "9999", "100000001"} {
+		if got, ok := parseWindow(in); ok {
+			t.Errorf("parseWindow(%q) = %d accepté, attendu refusé", in, got)
+		}
+	}
+	for in, want := range map[int]string{
+		245_000: "245K", 999_999: "999K", 350_500: "350K", 1_000_000: "1M", 1_000_999: "1M",
+		1_200_000: "1M2", 1_250_000: "1M25", 1_005_000: "1M005", 12_340_000: "12M34",
+	} {
+		if got := fmtWindow(in); got != want {
+			t.Errorf("fmtWindow(%d) = %q, attendu %q", in, got, want)
+		}
+	}
+	for in, want := range map[string][]string{"": nil, "5": {"5"}, "123456": {"123", "456"}, "1000000": {"1", "000", "000"}, "12345": {"12", "345"}} {
+		if got := digitGroups(in); !slices.Equal(got, want) {
+			t.Errorf("digitGroups(%q) = %q, attendu %q", in, got, want)
+		}
+	}
+	for in, ok := range map[string]bool{"claude-x-1": true, "Claude-Opus-9[1m]": true, "claude-": false, "claude": false, "a b": false, "-x": false} {
+		if _, got := parseModel(in); got != ok {
+			t.Errorf("parseModel(%q) : %v, attendu %v", in, got, ok)
+		}
 	}
 }
 

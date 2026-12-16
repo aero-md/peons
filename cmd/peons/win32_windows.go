@@ -32,6 +32,7 @@ var (
 	procPostMessage         = user32.NewProc("PostMessageW")
 	procPeekMessage         = user32.NewProc("PeekMessageW")
 	procDispatchMessage     = user32.NewProc("DispatchMessageW")
+	procTranslateMessage    = user32.NewProc("TranslateMessage")
 	procMsgWait             = user32.NewProc("MsgWaitForMultipleObjectsEx")
 	procRegisterWindowMsg   = user32.NewProc("RegisterWindowMessageW")
 	procUpdateLayered       = user32.NewProc("UpdateLayeredWindow")
@@ -225,6 +226,7 @@ func waitMessages(d time.Duration) (quit bool) {
 		if m.message == wmQuit {
 			return true
 		}
+		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m))) // les frappes → WM_CHAR (saisie des réglages)
 		procDispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
 	}
 }

@@ -37,6 +37,14 @@ type Prefs struct {
 	// AutoHat : chaque nouvelle session reçoit un chapeau, sans doublon tant qu'il en reste
 	// de libres.
 	AutoHat bool `json:"auto_hat,omitempty"`
+	// ContextWindows : la fenêtre de contexte réglée à la main, en tokens, par modèle
+	// (forme canonique, voir transcript.Canonical). Un modèle absent garde celle du
+	// tableau des modèles connus.
+	ContextWindows map[string]int `json:"context_windows,omitempty"`
+	// HiddenModels : les modèles retirés de ce tableau ; ils sont traités comme inconnus.
+	HiddenModels []string `json:"hidden_models,omitempty"`
+	// AdvancedOpen : le panneau « Paramètres avancés » des réglages est déplié.
+	AdvancedOpen bool `json:"advanced_open,omitempty"`
 }
 
 func path() (string, error) {

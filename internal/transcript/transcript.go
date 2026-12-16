@@ -3,9 +3,11 @@
 // événement de hook) : le dernier message de Claude y porte l'usage de tokens de
 // l'appel qui l'a produit.
 //
-// Le journal n'indique pas la taille de la fenêtre de contexte : on la suppose de
-// 200 000 tokens, ou d'un million pour un modèle « [1m] » ou dès que l'usage
-// dépasse 200 000. C'est une estimation, pas la valeur de Claude Code.
+// Le journal n'indique pas la taille de la fenêtre de contexte, et son modèle n'a
+// jamais le « [1m] » du réglage de Claude Code : on la prend dans un tableau des
+// modèles connus (windows.go), que l'utilisateur peut corriger, sinon 200 000
+// tokens ; d'un million dès que l'usage dépasse la fenêtre supposée. C'est une
+// estimation, pas la valeur de Claude Code.
 package transcript
 
 import (
@@ -46,12 +48,14 @@ func (u Usage) Fraction() float64 {
 // Remaining donne les tokens encore disponibles.
 func (u Usage) Remaining() int { return max(0, u.Window-u.Tokens) }
 
-// WindowFor suppose la fenêtre de contexte d'un modèle.
+// WindowFor suppose la fenêtre de contexte d'un modèle (voir baseWindow). Un usage
+// qui la dépasse prouve qu'elle est plus grande : elle passe alors à LargeWindow.
 func WindowFor(model string, tokens int) int {
-	if strings.Contains(strings.ToLower(model), "[1m]") || tokens > DefaultWindow {
+	w := baseWindow(model)
+	if tokens > w && w < LargeWindow {
 		return LargeWindow
 	}
-	return DefaultWindow
+	return w
 }
 
 type record struct {

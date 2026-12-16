@@ -26,6 +26,7 @@ const (
 
 	wmGetMinMaxInfo  = 0x0024
 	wmKeyDown        = 0x0100
+	wmChar           = 0x0102
 	wmMouseWheel     = 0x020A
 	wmCaptureChanged = 0x0215
 	vkEscape         = 0x1B
@@ -224,9 +225,16 @@ func settingsWndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 			return 0
 		case wmKeyDown:
 			if wparam == vkEscape {
-				pendingActions.Or(actCloseSettings)
-				wake()
+				if s.edit.key != "" { // Échap annule la saisie en cours, pas la fenêtre
+					s.cancelEdit()
+				} else {
+					pendingActions.Or(actCloseSettings)
+					wake()
+				}
 			}
+			return 0
+		case wmChar:
+			s.typeChar(rune(wparam))
 			return 0
 		case wmEraseBkgnd:
 			return 1
