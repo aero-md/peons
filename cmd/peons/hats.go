@@ -20,8 +20,9 @@ import (
 // tous pris, on reprend le cycle dans l'ordre où ils ont été attribués (le moins porté,
 // puis celui dont l'attribution la plus ancienne encore portée est la plus vieille). Les
 // clawd déjà là quand on l'active restent nus ; un « Aucun » choisi à la main tient ; le
-// désactiver laisse les chapeaux en place. Une session explicitement nue est notée avec
-// un chapeau vide (hats[id] == ""), pour ne pas en recevoir un plus tard.
+// désactiver laisse les chapeaux en place. Les ouvriers recrutés par un chef n'en reçoivent
+// pas (16/12/2026) : seulement à la main. Une session explicitement nue est notée avec un
+// chapeau vide (hats[id] == ""), pour ne pas en recevoir un plus tard.
 
 // hatsEnabled : les chapeaux choisis à la main ou automatiques. Activés le 16/12/2026 avec
 // leurs variantes de minage (désactivés en v0.1.13). À false : ni « Chapeau » dans le menu
@@ -163,13 +164,22 @@ func (a *app) setAutoHat(on bool) {
 }
 
 // autoHat : une nouvelle session arrive. Chapeau automatique actif, et rien de décidé
-// pour elle (ni chapeau, ni « Aucun ») : elle en reçoit un (pickHat).
+// pour elle (ni chapeau, ni « Aucun ») : elle en reçoit un (pickHat). Sauf un ouvrier
+// recruté par un chef (il a rejoint son équipe à son premier événement, avant d'arriver
+// ici) : il est noté nu, comme un « Aucun », et le reste même hors équipe ; on peut
+// toujours lui en donner un à la main.
 func (a *app) autoHat(session string) {
 	if !hatsEnabled || !a.prefs.AutoHat || a.equip == nil {
 		return
 	}
 	if _, ok := a.hatOf()[session]; ok {
 		return
+	}
+	if a.teams != nil {
+		if _, role, ok := a.teams.Of(session); ok && role == team.Ouvrier {
+			a.setHat(session, "")
+			return
+		}
 	}
 	if h := a.pickHat(); h != "" {
 		a.setHat(session, h)

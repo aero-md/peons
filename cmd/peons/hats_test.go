@@ -16,6 +16,7 @@ import (
 	"peons/internal/equip"
 	"peons/internal/mood"
 	"peons/internal/session"
+	"peons/internal/team"
 )
 
 // fakeTip : une étiquette qui retient ce qu'on lui montre.
@@ -290,6 +291,43 @@ func TestAutoHat(t *testing.T) {
 	arrive("y", t0.Add(3*time.Minute))
 	if a.hats["y"] != "" || a.hats["n0"] != order[0] {
 		t.Fatalf("désactivé : y %q, n0 %q", a.hats["y"], a.hats["n0"])
+	}
+}
+
+// Chapeau automatique et équipes : un ouvrier recruté arrive nu (noté « Aucun », il le
+// reste hors équipe) ; on peut toujours lui en mettre un à la main. Une session ordinaire
+// arrivée en même temps en reçoit un.
+func TestAutoHatSkipsWorkers(t *testing.T) {
+	a, _, _, t0 := hatApp(t)
+	a.prefs.AutoHat = false
+	a.setAutoHat(true)
+	a.teams.Create("t", "a")
+	at := t0.Add(time.Second)
+	for _, ev := range []session.Event{
+		{Session: "w", Name: "Stop", Cwd: "w", Team: teamValue("t", "bois-1")},
+		{Session: "solo", Name: "Stop", Cwd: "solo"},
+	} {
+		a.store.Apply(ev, at)
+		a.joinFromEvent(ev)
+	}
+	a.update(at)
+	if _, role, ok := a.teams.Of("w"); !ok || role != team.Ouvrier {
+		t.Fatal("w doit avoir rejoint l'équipe")
+	}
+	if h, ok := a.hats["w"]; !ok || h != "" {
+		t.Fatalf("l'ouvrier arrive nu, noté « Aucun » : %q (noté %v)", h, ok)
+	}
+	if a.hats["solo"] == "" {
+		t.Fatal("une session hors équipe reçoit toujours son chapeau")
+	}
+	a.teams.Leave("w")
+	a.update(t0.Add(2 * time.Second))
+	if a.hats["w"] != "" {
+		t.Fatalf("hors équipe, l'ancien ouvrier reste nu : %q", a.hats["w"])
+	}
+	a.setHat("w", "fedora")
+	if a.hats["w"] != "fedora" {
+		t.Fatalf("à la main, il prend son chapeau : %q", a.hats["w"])
 	}
 }
 
