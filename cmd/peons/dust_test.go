@@ -20,6 +20,7 @@ type fakeOverlay struct{ w, h, x, y int }
 
 func (o *fakeOverlay) Show()                           {}
 func (o *fakeOverlay) Hide()                           {}
+func (o *fakeOverlay) SetTopmost(bool)                 {}
 func (o *fakeOverlay) Position() (int, int)            { return o.x, o.y }
 func (o *fakeOverlay) SetPosition(x, y int)            { o.x, o.y = x, y }
 func (o *fakeOverlay) Resize(w, h int, _ *image.NRGBA) { o.w, o.h = w, h }

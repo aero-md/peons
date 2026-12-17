@@ -32,6 +32,9 @@ type Prefs struct {
 	IslandSections int  `json:"island_sections,omitempty"`
 	// HideIsland : pas d'île, la fenêtre se réduit aux bonhommes.
 	HideIsland bool `json:"hide_island,omitempty"`
+	// NotOnTop : la fenêtre des bonhommes n'est plus « toujours au premier plan », les
+	// autres fenêtres peuvent la recouvrir.
+	NotOnTop bool `json:"not_on_top,omitempty"`
 	// DetailFolded : le panneau « Détail » des réglages est replié à son titre.
 	DetailFolded bool `json:"detail_folded,omitempty"`
 	// AutoHat : chaque nouvelle session reçoit un chapeau, sans doublon tant qu'il en reste

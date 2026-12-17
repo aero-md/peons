@@ -27,6 +27,7 @@ type layeredOverlay struct {
 	tracking bool    // Windows a été prié de signaler la sortie de la souris
 	hook     uintptr // veille du premier plan, voir keepOnTop
 	visible  bool
+	topmost  bool // « toujours au premier plan » (prefs.NotOnTop), vrai par défaut
 }
 
 // dibSection est une image 32 bits (BGRA, alpha prémultiplié) que Windows lit pour
@@ -167,7 +168,7 @@ func newLayeredOverlay() (*layeredOverlay, error) {
 	if hwnd == 0 {
 		return nil, fmt.Errorf("CreateWindowEx : %w", err)
 	}
-	o := &layeredOverlay{hwnd: hwnd}
+	o := &layeredOverlay{hwnd: hwnd, topmost: true}
 	layered = o
 	o.hook, _, _ = procSetWinEventHook.Call(eventSystemForeground, eventSystemForeground, 0, foregroundProc, 0, 0, winEventSkipOwn)
 	return o, nil
@@ -184,9 +185,9 @@ func onForegroundChange(hook, event, hwnd, idObject, idChild, thread, ms uintptr
 // keepOnTop remet l'overlay en « toujours au-dessus » si Windows lui a retiré
 // l'attribut (le z-order n'est posé qu'au Show : rien d'autre ne le garde). Ne touche
 // à rien tant que l'attribut est là, pour ne pas se battre avec les autres fenêtres
-// topmost.
+// topmost. Rien non plus quand l'option « Toujours au premier plan » est décochée.
 func (o *layeredOverlay) keepOnTop() {
-	if o.hwnd == 0 || !o.visible {
+	if o.hwnd == 0 || !o.visible || !o.topmost {
 		return
 	}
 	if style, _, _ := procGetWindowLongPtr.Call(o.hwnd, gwlExStyle); style&wsExTopmost != 0 {
@@ -251,7 +252,25 @@ func overlayWndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 func (o *layeredOverlay) Show() {
 	o.visible = true
 	procShowWindow.Call(o.hwnd, swShowNoActivate)
-	procSetWindowPos.Call(o.hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
+	o.applyZOrder()
+}
+
+// SetTopmost : voir overlay. Cachée, la fenêtre prendra son rang au prochain Show.
+func (o *layeredOverlay) SetTopmost(on bool) {
+	o.topmost = on
+	if o.visible {
+		o.applyZOrder()
+	}
+}
+
+// applyZOrder pose ou retire l'attribut topmost. Sans lui, la fenêtre passe en tête
+// des fenêtres ordinaires : la prochaine fenêtre activée la recouvre.
+func (o *layeredOverlay) applyZOrder() {
+	z := hwndTopmost
+	if !o.topmost {
+		z = hwndNoTopmost
+	}
+	procSetWindowPos.Call(o.hwnd, z, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 }
 
 func (o *layeredOverlay) Hide() {

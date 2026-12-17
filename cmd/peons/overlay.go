@@ -18,6 +18,9 @@ import (
 type overlay interface {
 	Show()
 	Hide()
+	// SetTopmost : au-dessus de toutes les autres fenêtres (le défaut), ou à leur
+	// niveau, recouvrable.
+	SetTopmost(on bool)
 	// Position et SetPosition : coin haut-gauche de la fenêtre, en pixels d'écran.
 	Position() (x, y int)
 	SetPosition(x, y int)

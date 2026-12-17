@@ -1053,6 +1053,9 @@ func (s *settings) build(now time.Time) (height int) {
 	// --- Affichage
 	panel, y = s.beginPanel(y)
 	y = s.section(y, "Affichage")
+	y += s.checkboxInfo(y, "Toujours au premier plan", "Toujours afficher les clawd par-dessus les autres fenêtres du bureau.",
+		!a.prefs.NotOnTop, func() { a.setOnTop(a.prefs.NotOnTop) })
+	y += s.p(4) // comme entre « Taille de l'île automatique » et son curseur
 	y += s.sliderInfo(y, "scale", "Taille des clawd", "1× : un pixel d'écran par pixel du sprite, 2× : deux, etc.",
 		fmt.Sprintf("%d×", a.scale), maxScale-minScale+1, a.scale-minScale, func(i int) { a.setScale(minScale + i) })
 	if a.shown && a.ui < a.scale { // un avertissement, pas une explication : il reste en clair

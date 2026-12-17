@@ -337,6 +337,7 @@ func runApp() {
 	if err != nil {
 		fail(err)
 	}
+	a.ov.SetTopmost(!a.prefs.NotOnTop)
 	a.tip = newTooltip(a)
 	a.centerX, a.top = initialPosition(a.prefs)
 	a.centerX += opt.dx
@@ -490,6 +491,13 @@ func (a *app) setAlways(on bool) {
 	a.savePrefs()
 	a.resize(a.slots())
 	a.dirty = true
+}
+
+// setOnTop garde, ou non, les bonhommes au-dessus de toutes les autres fenêtres.
+func (a *app) setOnTop(on bool) {
+	a.prefs.NotOnTop = !on
+	a.savePrefs()
+	a.ov.SetTopmost(on)
 }
 
 func (a *app) loop() {
