@@ -9,9 +9,6 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/sys/windows"
-
-	"peons/assets"
-	"peons/internal/avatar"
 )
 
 const (
@@ -101,12 +98,8 @@ func (a *app) openSettings() {
 		return
 	}
 	s.hwnd = hwnd
-	if tex, err := avatar.LoadImage(assets.FS, "ui/dirt.png"); err == nil { // le fond : la terre floue
-		m := dirtScale * s.k
-		s.backdrop = toCanvas(blurTile(tex, m, dirtBlur*float64(m)), 1)
-	} else {
-		logf("réglages : texture de terre : %v", err)
-	}
+	s.applyTheme() // couleurs et fond du thème choisi
+
 	a.set = s // avant l'affichage : la fenêtre reçoit tout de suite ses premiers messages
 	if clawd != nil {
 		if s.icon = iconFromImage(clawd); s.icon != 0 {
@@ -225,9 +218,12 @@ func settingsWndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 			return 0
 		case wmKeyDown:
 			if wparam == vkEscape {
-				if s.edit.key != "" { // Échap annule la saisie en cours, pas la fenêtre
+				switch {
+				case s.dropKey != "": // Échap referme la liste ouverte, pas la fenêtre
+					s.dropKey = ""
+				case s.edit.key != "": // ou annule la saisie en cours
 					s.cancelEdit()
-				} else {
+				default:
 					pendingActions.Or(actCloseSettings)
 					wake()
 				}

@@ -24,11 +24,11 @@ import (
 // fermeture, donc elle ne coûte rien tant qu'elle est fermée. Tout est dessiné par
 // Go dans une section DIB que Windows recopie à l'écran : ni DLL ni GPU.
 //
-// Elle est en pixel art, comme les clawd : la terre de l'île floue en fond
-// (backdrop.go), des panneaux sombres translucides devant, la police PxPlus IBM EGA
-// 8x14 des étiquettes, et des glissières dont la poignée est un petit clawd. Toutes
-// les mesures sont en pixels d'art, chacun s.k pixels d'écran (l'échelle de l'écran
-// arrondie à l'entier) : police, clawd et terre restent nets.
+// Elle est en pixel art, comme les clawd : une herbe rase en fond (backdrop.go), des
+// panneaux sombres translucides devant, la police PxPlus IBM EGA 8x14 des étiquettes,
+// et des glissières dont la poignée est un petit clawd. Toutes les mesures sont en
+// pixels d'art, chacun s.k pixels d'écran (l'échelle de l'écran arrondie à l'entier) :
+// police, clawd et herbe restent nets.
 
 const (
 	setW      = 480 // largeur de la fenêtre, en pixels d'art
@@ -39,25 +39,17 @@ const (
 )
 
 var (
-	colBg       = color.NRGBA{0x4a, 0x2c, 0x29, 0xff} // la terre la plus sombre : le fond si la texture manque
-	colInk      = color.NRGBA{0x1f, 0x14, 0x15, 0xff} // contours, ombre du titre
-	colPanel    = color.NRGBA{0x2e, 0x1f, 0x20, 0xd8} // fond des panneaux : la terre se devine derrière
-	colRim      = color.NRGBA{0x8d, 0x5e, 0x47, 0x70} // reflet en haut des panneaux et des boutons
-	colRule     = color.NRGBA{0x77, 0x4c, 0x3e, 0xff} // filets, bords des glissières et des cases, cadre
-	colWell     = color.NRGBA{0x1f, 0x14, 0x15, 0xff} // creux des glissières et des cases
-	colText     = color.NRGBA{0xef, 0xdf, 0xd7, 0xff} // le blanc des yeux du clawd
-	colMuted    = color.NRGBA{0xb8, 0x96, 0x82, 0xff}
-	colFaint    = color.NRGBA{0x63, 0x3d, 0x36, 0xff} // ce qui est grisé
-	colAccent   = color.NRGBA{0xf4, 0xa7, 0x7d, 0xff} // l'orange clair du clawd : titres et valeurs
-	colClawd    = color.NRGBA{0xf1, 0x79, 0x44, 0xff}
-	colGrass    = color.NRGBA{0x83, 0xb9, 0x41, 0xff} // l'herbe de l'île : glissière remplie, case cochée
-	colGrassHi  = color.NRGBA{0xa6, 0xd3, 0x5c, 0xff}
-	colGrassLo  = color.NRGBA{0x55, 0x91, 0x27, 0xff}
-	colButton   = color.NRGBA{0x63, 0x3d, 0x36, 0xff}
-	colButtonHi = color.NRGBA{0x8d, 0x5e, 0x47, 0xff}
-	colRowSel   = color.NRGBA{0x8d, 0x5e, 0x47, 0x60} // la session choisie
-	colRowHover = color.NRGBA{0x8d, 0x5e, 0x47, 0x30}
-	colTrack    = color.NRGBA{0x1f, 0x14, 0x15, 0x99} // rail de la barre de défilement
+	// les couleurs du thème choisi (theme.go : voir theme pour leur rôle), posées par useTheme
+	colInk, colPanel, colRim, colRule, colWell     color.NRGBA
+	colText, colMuted, colFaint, colAccent         color.NRGBA
+	colButton, colButtonHi, colRowSel, colRowHover color.NRGBA
+	colTrack, colThumb, colDim, colPlain           color.NRGBA
+
+	// les mêmes dans tous les thèmes
+	colClawd   = color.NRGBA{0xf1, 0x79, 0x44, 0xff}
+	colGrass   = color.NRGBA{0x83, 0xb9, 0x41, 0xff} // l'herbe de l'île : glissière remplie, case cochée
+	colGrassHi = color.NRGBA{0xa6, 0xd3, 0x5c, 0xff}
+	colGrassLo = color.NRGBA{0x55, 0x91, 0x27, 0xff}
 
 	// la croix de fermeture, comme celle de Windows : rouge au survol
 	colCloseHi = color.NRGBA{0xe8, 0x11, 0x23, 0xff}
@@ -99,7 +91,7 @@ const (
 	opText
 	opPanel    // panneau : fond translucide, reflet, contour sans les coins
 	opPic      // une image de s.pics, coin haut-gauche en r.Min
-	opBackdrop // la terre du fond sur r : l'en-tête cache ce qui défile dessous
+	opBackdrop // l'herbe du fond sur r : l'en-tête cache ce qui défile dessous
 )
 
 // op est une instruction de dessin ; la liste d'instructions d'une image sert
@@ -159,7 +151,7 @@ type settings struct {
 	dib      dibSection
 	canvas   *image.RGBA
 	pics     [nPics]*image.RGBA
-	backdrop *image.RGBA // carreau de terre floue, répété sur tout le fond ; nil : colBg
+	backdrop *image.RGBA // carreau d'herbe de l'île floue (lawnBackdrop), répété sur tout le fond ; nil : colLawn
 
 	contentH   int // hauteur du contenu au dernier build (peut dépasser H → défilement)
 	scroll     int // décalage de défilement vertical, en pixels (0 : haut)
@@ -179,6 +171,19 @@ type settings struct {
 	lastInfo   infoTip // celle du build d'avant : son survol la garde ouverte
 
 	edit textEdit // la saisie au clavier en cours (un seul champ à la fois)
+
+	dropKey string   // la liste déroulante ouverte (voir selectBox), "" : aucune
+	drop    dropList // la liste ouverte telle que le dernier build l'a posée
+}
+
+// dropList : une liste déroulante ouverte, ses options sous sa case.
+type dropList struct {
+	key     string
+	box     image.Rectangle // la case fermée, en coordonnées du contenu
+	list    image.Rectangle // les options déroulées dessous (drawDrop)
+	options []string
+	at      int
+	set     func(int)
 }
 
 // textEdit : un champ en cours de saisie. Le caret est toujours au bout du texte.
@@ -361,7 +366,7 @@ func (s *settings) wheel(notches float64) {
 // glissière a été saisie.
 func (s *settings) press(x, y int) bool {
 	pt := image.Pt(x, y+s.scroll)
-	if y < s.headerH() || pt.In(s.info.box) { // l'en-tête et la bulle ouverte couvrent ce qui est dessous
+	if y < s.headerH() || pt.In(s.info.box) || s.dropKey != "" { // l'en-tête, la bulle et la liste ouvertes couvrent ce qui est dessous
 		return false
 	}
 	for _, sl := range s.sliders {
@@ -401,6 +406,10 @@ func (s *settings) release(x, y int) {
 			s.cancelEdit()
 		}
 	}
+	if s.dropKey != "" && !pt.In(s.drop.box) && !pt.In(s.drop.list) { // un clic hors de la liste ouverte la referme, sans plus
+		s.dropKey = ""
+		return
+	}
 	for i := len(s.hits) - 1; i >= 0; i-- {
 		if pt.In(s.hits[i].r) {
 			s.hits[i].act()
@@ -421,7 +430,7 @@ func (s *settings) ensureCanvas() {
 
 // draw construit l'image puis, si elle a changé (contenu ou défilement), la dessine
 // décalée du scroll courant. Le contenu peut dépasser la fenêtre : il défile devant
-// la terre, qui ne bouge pas.
+// l'herbe, qui ne bouge pas.
 func (s *settings) draw(now time.Time) {
 	s.contentH = s.build(now)
 	maxScroll := max(0, s.contentH-s.H)
@@ -450,13 +459,14 @@ func (s *settings) paint(maxScroll int) {
 			if r.Min.Y > s.H || r.Max.Y < -s.p(40) { // entièrement hors de la vue
 				continue
 			}
-		} else if scrolled { // fin du contenu : la barre de défilement, puis l'en-tête par-dessus
+		} else if scrolled { // fin du contenu : le fondu, la barre de défilement, puis l'en-tête par-dessus
+			s.paintFade()
 			s.scrollbar(maxScroll)
 			scrolled = false
 		}
 		switch o.kind {
 		case opBackdrop:
-			s.paintBackdropIn(r)
+			s.paintBackdropIn(r, 0xff)
 		case opFill:
 			s.paintRect(r, o.col)
 		case opFrame:
@@ -474,20 +484,40 @@ func (s *settings) paint(maxScroll int) {
 		}
 	}
 	if scrolled {
+		s.paintFade()
 		s.scrollbar(maxScroll)
 	}
 }
 
-// paintBackdrop couvre la fenêtre de terre floue.
-func (s *settings) paintBackdrop() { s.paintBackdropIn(s.canvas.Rect) }
+// paintBackdrop couvre la fenêtre du fond du thème.
+func (s *settings) paintBackdrop() { s.paintBackdropIn(s.canvas.Rect, 0xff) }
 
-// paintBackdropIn : la terre sur r seulement (l'en-tête, qui cache ce qui défile dessous).
-// Le carreau reste calé sur le coin de la fenêtre : l'en-tête se raccorde au reste.
-func (s *settings) paintBackdropIn(r image.Rectangle) {
+// paintBackdropIn : le fond sur r seulement (l'en-tête, qui cache ce qui défile dessous ;
+// le fondu sous lui), d'opacité alpha, voile du thème compris. Le carreau reste calé sur
+// le coin de la fenêtre : l'en-tête et le fondu se raccordent au reste.
+func (s *settings) paintBackdropIn(r image.Rectangle, alpha uint8) {
 	r = r.Intersect(s.canvas.Rect)
+	if r.Empty() || alpha == 0 {
+		return
+	}
+	s.paintTile(r, alpha)
+	if colDim.A > 0 {
+		veil := colDim
+		veil.A = uint8(int(veil.A) * int(alpha) / 0xff)
+		draw.Draw(s.canvas, r, &image.Uniform{bgr(veil)}, image.Point{}, draw.Over)
+	}
+}
+
+// paintTile : le carreau du fond (ou sa couleur unie) répété sur r, d'opacité alpha.
+func (s *settings) paintTile(r image.Rectangle, alpha uint8) {
+	var mask image.Image // nil : opaque
+	mode := draw.Src
+	if alpha < 0xff {
+		mask, mode = &image.Uniform{color.Alpha{alpha}}, draw.Over
+	}
 	t := s.backdrop
 	if t == nil {
-		draw.Draw(s.canvas, r, &image.Uniform{bgr(colBg)}, image.Point{}, draw.Src)
+		draw.DrawMask(s.canvas, r, &image.Uniform{bgr(colPlain)}, image.Point{}, mask, image.Point{}, mode)
 		return
 	}
 	tw, th := t.Rect.Dx(), t.Rect.Dy()
@@ -495,14 +525,37 @@ func (s *settings) paintBackdropIn(r image.Rectangle) {
 		for x := r.Min.X / tw * tw; x < r.Max.X; x += tw {
 			tile := image.Rect(x, y, x+tw, y+th)
 			part := tile.Intersect(r)
-			draw.Draw(s.canvas, part, t, t.Rect.Min.Add(part.Min.Sub(tile.Min)), draw.Src)
+			draw.DrawMask(s.canvas, part, t, t.Rect.Min.Add(part.Min.Sub(tile.Min)), mask, image.Point{}, mode)
 		}
 	}
-	draw.Draw(s.canvas, r, &image.Uniform{bgr(colDim)}, image.Point{}, draw.Over) // assombrie
 }
 
-// colDim : le voile qui assombrit la terre du fond.
-var colDim = color.NRGBA{0x0c, 0x06, 0x06, 0x70}
+// fadeH : la hauteur du fondu sous l'en-tête, en pixels d'art.
+const fadeH = 24
+
+// fadeAlpha : l'opacité du fond posé sur la rangée i (0 : contre l'en-tête) du fondu,
+// défilé de scroll pixels. Le contenu y réapparaît en ease-out, 1 − (1 − t)² : vite
+// contre l'en-tête, puis de plus en plus doucement, sans arête au bas du fondu. Le
+// fondu monte avec le défilement : tout en haut, rien n'est coupé, rien ne s'efface.
+func (s *settings) fadeAlpha(i, scroll int) uint8 {
+	if scroll <= 0 || i < 0 || i >= fadeH {
+		return 0
+	}
+	t := (float64(i) + 0.5) / fadeH
+	hide := (1 - t) * (1 - t) * min(1, float64(scroll)/float64(s.p(fadeH)))
+	return uint8(math.Round(hide * 0xff))
+}
+
+// paintFade efface le contenu qui passe juste sous l'en-tête, rangée de pixels d'art par
+// rangée (le fondu reste en marches nettes) : au lieu d'être tranché net, il se fond dans
+// l'herbe.
+func (s *settings) paintFade() {
+	top := s.headerH()
+	for i := range fadeH {
+		y := top + s.p(i)
+		s.paintBackdropIn(image.Rect(0, y, s.W, y+s.k), s.fadeAlpha(i, s.scroll))
+	}
+}
 
 // scrollbar dessine l'indicateur de défilement sur le bord droit quand le contenu
 // dépasse la fenêtre.
@@ -515,7 +568,9 @@ func (s *settings) scrollbar(maxScroll int) {
 	thumbH := max(s.p(24), view*s.H/s.contentH)
 	ty := top + (view-thumbH)*s.scroll/maxScroll
 	s.paintRect(image.Rect(x0, top, x0+bw, s.H), colTrack)
-	s.paintRect(image.Rect(x0, ty, x0+bw, ty+thumbH), colRule)
+	thumb := image.Rect(x0, ty, x0+bw, ty+thumbH)
+	s.paintRect(thumb, colThumb)
+	s.paintFrame(thumb, colInk) // détouré : clair, il se perdrait dans l'herbe
 }
 
 // bgr : la couleur telle qu'elle s'écrit dans le canevas, prémultipliée, rouge et bleu
@@ -802,7 +857,12 @@ func (s *settings) infoMark(label image.Rectangle, ty int, info string) {
 		col = colText
 		s.info = infoTip{text: info, zone: zone}
 	}
-	for py, line := range infoGlyph {
+	s.glyph(gx, gy, infoGlyph, col)
+}
+
+// glyph dessine un petit dessin en pixels d'art (« # » : plein), coin haut-gauche en (x, y).
+func (s *settings) glyph(x, y int, rows []string, col color.NRGBA) {
+	for py, line := range rows {
 		for px := 0; px < len(line); { // une rangée : ses suites de pixels pleins
 			if line[px] != '#' {
 				px++
@@ -812,9 +872,96 @@ func (s *settings) infoMark(label image.Rectangle, ty int, info string) {
 			for end < len(line) && line[end] == '#' {
 				end++
 			}
-			s.fillRect(image.Rect(gx+s.p(px), gy+s.p(py), gx+s.p(end), gy+s.p(py+1)), col)
+			s.fillRect(image.Rect(x+s.p(px), y+s.p(py), x+s.p(end), y+s.p(py+1)), col)
 			px = end
 		}
+	}
+}
+
+// selectW : la largeur de la case d'une liste déroulante, en pixels d'art.
+const selectW = 96
+
+// la flèche d'une liste déroulante : vers le bas fermée, vers le haut ouverte
+var (
+	arrowDown = []string{"#######", ".#####.", "..###..", "...#..."}
+	arrowUp   = []string{"...#...", "..###..", ".#####.", "#######"}
+)
+
+// selectBox : un libellé et, à droite, une liste déroulante, fermée : une case en relief
+// avec l'option courante (at) et une flèche. Un clic sur la case la déroule (drawDrop),
+// par-dessus le reste ; un clic sur une option la choisit (set reçoit sa place), ailleurs
+// referme la liste. Une pastille « i » suit le libellé quand info n'est pas vide. Rend la
+// hauteur de la ligne.
+func (s *settings) selectBox(y int, key, label, info string, options []string, at int, set func(int)) int {
+	x0, xr := s.p(setM), s.p(setW-setM)
+	rowH := s.p(22)
+	cell := s.lineH(styleBody) - s.p(2)
+	ty := y + (rowH-cell)/2
+	lw := s.text(x0, ty, label, styleBody, colText)
+	s.infoMark(image.Rect(x0, y, x0+lw, y+rowH), ty, info)
+	at = max(0, min(len(options)-1, at))
+	box := image.Rect(xr-s.p(selectW), y, xr, y+rowH)
+	open := s.dropKey == key
+	bg := colButton
+	if open || s.hovered(box) {
+		bg = colButtonHi
+	}
+	in := box.Inset(s.k)
+	s.fillRect(in, bg)
+	s.fillRect(image.Rect(in.Min.X, in.Min.Y, in.Max.X, in.Min.Y+s.k), colRim)
+	s.notchRect(box, colInk)
+	s.text(box.Min.X+s.p(8), ty, s.fit(options[at], styleBody, s.p(selectW-32)), styleBody, colText)
+	arrow := arrowDown
+	if open {
+		arrow = arrowUp
+	}
+	s.glyph(box.Max.X-s.p(8+len(arrow[0])), y+(rowH-s.p(len(arrow)))/2, arrow, colText)
+	s.onClick(box, func() {
+		if s.dropKey == key {
+			s.dropKey = ""
+		} else {
+			s.dropKey = key
+		}
+	})
+	if open {
+		s.drop = dropList{key: key, box: box, options: options, at: at, set: set}
+	}
+	return rowH + s.p(6)
+}
+
+// drawDrop déroule la liste ouverte sous sa case, par-dessus tout le contenu : une ligne
+// par option, l'option courante surlignée. Un clic sur une option la choisit et referme
+// la liste.
+func (s *settings) drawDrop() {
+	d := &s.drop
+	if d.key == "" {
+		if s.dropKey != "" { // sa case n'est plus là : la liste non plus
+			s.dropKey = ""
+		}
+		return
+	}
+	rowH := s.p(20)
+	d.list = image.Rect(d.box.Min.X, d.box.Max.Y-s.k, d.box.Max.X, d.box.Max.Y-s.k+len(d.options)*rowH+2*s.k)
+	s.onClick(d.list, func() {}) // un clic sur le cadre ne va pas à ce qu'il couvre
+	s.fillRect(d.list, colWell)
+	s.frameRect(d.list, colRule)
+	cell := s.lineH(styleBody) - s.p(2)
+	for i, o := range d.options {
+		r := image.Rect(d.list.Min.X+s.k, d.list.Min.Y+s.k+i*rowH, d.list.Max.X-s.k, d.list.Min.Y+s.k+(i+1)*rowH)
+		switch {
+		case i == d.at:
+			s.fillRect(r, colRowSel)
+		case s.hovered(r):
+			s.fillRect(r, colRowHover)
+		}
+		s.text(r.Min.X+s.p(7), r.Min.Y+(rowH-cell)/2, s.fit(o, styleBody, r.Dx()-s.p(14)), styleBody, colText)
+		at, set := d.at, d.set
+		s.onClick(r, func() {
+			s.dropKey = ""
+			if i != at && set != nil {
+				set(i)
+			}
+		})
 	}
 }
 
@@ -886,7 +1033,7 @@ func (s *settings) sliderInfo(y int, key, name, info, value string, n, at int, s
 // reconstruites en même temps que l'image : elles sont toujours à jour.
 func (s *settings) build(now time.Time) (height int) {
 	a := s.a
-	s.ops, s.hits, s.sliders, s.info = s.ops[:0], s.hits[:0], s.sliders[:0], infoTip{}
+	s.ops, s.hits, s.sliders, s.info, s.drop = s.ops[:0], s.hits[:0], s.sliders[:0], infoTip{}, dropList{}
 	s.edit.box = image.Rectangle{} // reposé par field si le champ est toujours là
 	x0, xr := s.p(setM), s.p(setW-setM)
 
@@ -945,6 +1092,8 @@ func (s *settings) build(now time.Time) (height int) {
 		y += s.checkboxInfo(y, "Chapeau automatique", "À son apparition, un clawd a un chapeau aléatoire.",
 			a.prefs.AutoHat, func() { a.setAutoHat(!a.prefs.AutoHat) })
 	}
+	y += s.selectBox(y, "theme", "Thème de cette fenêtre", "L'habillage de la fenêtre de réglages.",
+		themeLabels(), themeIndex(a.prefs.Theme), func(i int) { a.setTheme(themes[i].key) })
 	y = s.endPanel(panel, y)
 
 	// --- Comportement
@@ -1056,6 +1205,7 @@ func (s *settings) build(now time.Time) (height int) {
 	bw := s.measure(label, styleBody) + s.p(24)
 	s.button(image.Rect(xr-bw, y, xr, y+s.p(22)), label, func() { quit.Store(true) })
 	s.drawInfo() // la bulle d'un (i) survolé, par-dessus tout le reste
+	s.drawDrop() // la liste déroulante ouverte, par-dessus la bulle
 	s.header()
 	return y + s.p(22) + s.p(14)
 }

@@ -4,10 +4,42 @@ import (
 	"image"
 	"image/color"
 	"testing"
-
-	"peons/assets"
-	"peons/internal/avatar"
 )
+
+// Le carreau d'herbe ne prend que le dessus des sections de l'île : ni transparence,
+// ni bordure sombre, ni terre (des couleurs où le rouge l'emporte sur le vert). Chaque
+// rang aligne toutes les variantes.
+func TestLawnTile(t *testing.T) {
+	tr := realTerrain(t)
+	n, cw := len(tr.Centers), tr.CenterWidth()
+	img := lawnTile(tr)
+	if want := image.Rect(0, 0, n*cw, n*lawnRows); img.Rect != want {
+		t.Fatalf("carreau %v, attendu %v", img.Rect, want)
+	}
+	border := color.NRGBA{0x39, 0x51, 0x27, 0xff} // le vert sombre de la bordure, sous l'herbe
+	for y := range img.Rect.Dy() {
+		for x := range img.Rect.Dx() {
+			c := img.NRGBAAt(x, y)
+			if c.A != 0xff || c == border || c.R >= c.G {
+				t.Fatalf("(%d, %d) : %v, pas de l'herbe", x, y, c)
+			}
+		}
+	}
+	for r := range n {
+		seen := map[int]bool{}
+		for i := range n {
+			seen[(r+2*i)%n] = true
+		}
+		if n%2 == 1 && len(seen) != n {
+			t.Errorf("rang %d : %d variantes sur %d", r, len(seen), n)
+		}
+	}
+	for k := 1; k <= 2; k++ {
+		if got, want := lawnBackdrop(tr, k).Rect.Size(), img.Rect.Size().Mul(lawnScale*k); got != want {
+			t.Errorf("k=%d : fond %v, attendu %v", k, got, want)
+		}
+	}
+}
 
 // Le flou boucle : un point posé dans le coin bave autant de l'autre côté de chaque
 // bord, si bien que le carreau flou se raccorde encore à lui-même.
@@ -23,8 +55,6 @@ func TestBlurWrapsAroundTheEdges(t *testing.T) {
 	out := blurTile(tex, 2, 3)
 	w := out.Rect.Dx()
 	at := func(x, y int) uint8 { return out.Pix[out.PixOffset((x+w)%w, (y+w)%w)] }
-	// le pixel blanc agrandi couvre (0,0)-(1,1) : son centre est entre 0 et 1, le flou
-	// se répartit symétriquement de part et d'autre
 	for d := 1; d <= 4; d++ {
 		if at(1+d, 0) != at(-d, 0) || at(0, 1+d) != at(0, -d) {
 			t.Fatalf("à %d px : %d à droite contre %d de l'autre côté du bord", d, at(1+d, 0), at(-d, 0))
@@ -38,7 +68,7 @@ func TestBlurWrapsAroundTheEdges(t *testing.T) {
 // Une texture unie le reste : le flou ne fonce ni n'éclaircit rien.
 func TestBlurKeepsAFlatTextureFlat(t *testing.T) {
 	tex := image.NewNRGBA(image.Rect(0, 0, 4, 4))
-	c := color.NRGBA{0x77, 0x4c, 0x3e, 0xff}
+	c := color.NRGBA{0x83, 0xb9, 0x41, 0xff}
 	for y := 0; y < 4; y++ {
 		for x := 0; x < 4; x++ {
 			tex.SetNRGBA(x, y, c)
@@ -48,21 +78,6 @@ func TestBlurKeepsAFlatTextureFlat(t *testing.T) {
 	for i := 0; i < len(out.Pix); i += 4 {
 		if got := (color.NRGBA{out.Pix[i], out.Pix[i+1], out.Pix[i+2], out.Pix[i+3]}); got != c {
 			t.Fatalf("pixel %d : %v, attendu %v", i/4, got, c)
-		}
-	}
-}
-
-// La vraie texture se charge et se floute à la taille attendue.
-func TestDirtBackdrop(t *testing.T) {
-	tex, err := avatar.LoadImage(assets.FS, "ui/dirt.png")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for k := 1; k <= 2; k++ {
-		m := dirtScale * k
-		out := blurTile(tex, m, dirtBlur*float64(m))
-		if want := tex.Rect.Size().Mul(m); out.Rect.Size() != want {
-			t.Errorf("k=%d : %v, attendu %v", k, out.Rect.Size(), want)
 		}
 	}
 }

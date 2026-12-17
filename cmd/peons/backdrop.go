@@ -2,18 +2,57 @@ package main
 
 import (
 	"image"
+	"image/color"
 	"math"
+
+	"peons/internal/terrain"
 )
 
-// Le fond de la fenêtre de réglages : la terre de l'île (assets/ui/dirt.png, voir
-// tools/dirt-tex) vue floue, derrière des panneaux. La texture est agrandie au pixel
-// près puis floutée en bouclant sur ses bords : le carreau flou se raccorde encore à
+// Le fond de la fenêtre de réglages : l'herbe de l'île, agrandie et un peu floue.
+// Le carreau est fait du dessus des sections centrales de l'île (assets/terrain) :
+// chaque rang les aligne toutes, dans un ordre et avec un décalage différents d'un
+// rang à l'autre, pour que leurs raccords ne s'empilent pas. Il est agrandi au pixel
+// près puis flouté en bouclant sur ses bords : le carreau flou se raccorde encore à
 // lui-même et se répète sur toute la fenêtre sans couture.
 
 const (
-	dirtScale = 3   // pixels d'art des réglages par pixel de la texture : la terre à l'échelle des clawd par défaut
-	dirtBlur  = 1.8 // flou, en pixels de la texture (écart type)
+	lawnRows  = 15  // les rangées d'herbe en haut d'une section de l'île (dessous : la bordure, puis la terre)
+	lawnShift = 7   // décalage d'un rang au suivant, en pixels de la texture
+	lawnScale = 3   // pixels d'art des réglages par pixel de la texture : l'échelle des clawd par défaut
+	lawnBlur  = 0.9 // flou, en pixels de la texture (écart type) : un peu flou, les brins se devinent encore
 )
+
+// colLawn : l'herbe de l'île, unie : le fond si le carreau manque.
+var colLawn = color.NRGBA{0x83, 0xb9, 0x41, 0xff}
+
+// lawnTile assemble le carreau d'herbe, avant agrandissement : n sections de large, n
+// rangs de lawnRows de haut (n : le nombre de variantes). Le rang r prend les
+// variantes de deux en deux à partir de la r-ième (avec 5, chaque colonne les voit
+// toutes) et glisse de r·lawnShift pixels.
+func lawnTile(t *terrain.Terrain) *image.NRGBA {
+	n, cw := len(t.Centers), t.CenterWidth()
+	w := n * cw
+	out := image.NewNRGBA(image.Rect(0, 0, w, n*lawnRows))
+	for r := range n {
+		for i := range n {
+			c := t.Centers[(r+2*i)%n]
+			for y := range lawnRows {
+				for x := range cw {
+					dx := (i*cw + x + r*lawnShift) % w
+					copy(out.Pix[out.PixOffset(dx, r*lawnRows+y):][:4], c.Pix[c.PixOffset(x, y):][:4])
+				}
+			}
+		}
+	}
+	return out
+}
+
+// lawnBackdrop : le carreau d'herbe tel que la fenêtre le répète, k pixels d'écran par
+// pixel d'art, déjà converti pour le canevas.
+func lawnBackdrop(t *terrain.Terrain, k int) *image.RGBA {
+	m := lawnScale * k
+	return toCanvas(blurTile(lawnTile(t), m, lawnBlur*float64(m)), 1)
+}
 
 // blurTile agrandit tex m fois (au plus proche voisin) puis la floute d'un écart type
 // de sigma pixels de la texture agrandie, en bouclant sur les bords. Trois passes de

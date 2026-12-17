@@ -177,9 +177,9 @@ Le menu se ferme quand la souris s'en éloigne, ou au clic sur l'île.
 
 ## Les réglages
 
-Un double-clic sur l'île (ou « Options » dans le clic droit, ou « Réglages » dans le menu de l'icône de la zone de notification) ouvre une vraie fenêtre de réglages, sur la terre de l'île :
+Un double-clic sur l'île (ou « Options » dans le clic droit, ou « Réglages » dans le menu de l'icône de la zone de notification) ouvre une vraie fenêtre de réglages, sur l'herbe ou la terre de l'île, au choix :
 
-- **Affichage** : la taille des clawd (de 1× à 8×, réduite toute seule tant qu'ils ne tiennent pas dans la largeur de l'écran), celle de l'étiquette de survol (de 1× à 4× par quarts, à part), l'île, qui grandit toute seule avec le nombre de bonhommes (50 affichés au plus), ou que tu peux fixer à la main, ou carrément cacher, « toujours afficher » l'île, même quand aucune session n'est ouverte, et le « chapeau automatique », qui coiffe chaque nouveau bonhomme d'un chapeau au hasard (pas deux pareils tant qu'il en reste de libres). Survoler un réglage (ou sa pastille ⓘ) l'explique ;
+- **Affichage** : la taille des clawd (de 1× à 8×, réduite toute seule tant qu'ils ne tiennent pas dans la largeur de l'écran), celle de l'étiquette de survol (de 1× à 4× par quarts, à part), l'île, qui grandit toute seule avec le nombre de bonhommes (50 affichés au plus), ou que tu peux fixer à la main, ou carrément cacher, « toujours afficher » l'île, même quand aucune session n'est ouverte, et le « chapeau automatique », qui coiffe chaque nouveau bonhomme d'un chapeau au hasard (pas deux pareils tant qu'il en reste de libres), et le thème de la fenêtre de réglages, herbe ou terre. Survoler un réglage (ou sa pastille ⓘ) l'explique ;
 - **Comportement** : la durée des humeurs, content, neutre, triste ;
 - la liste des sessions et le détail de celle que tu as choisie.
 

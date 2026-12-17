@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"golang.org/x/image/font"
-	"peons/assets"
-	"peons/internal/avatar"
 	"peons/internal/mood"
 	"peons/internal/prefs"
 	"peons/internal/session"
@@ -38,10 +36,6 @@ func TestSettingsRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tex, err := avatar.LoadImage(assets.FS, "ui/dirt.png")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for k := 1; k <= 3; k++ {
 		a.prefs.IslandManual = k != 3 // à 3× : l'île automatique, la glissière des sections grisée
 		s := &settings{a: a, k: k}
@@ -49,8 +43,7 @@ func TestSettingsRender(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.pics[picClawd], s.pics[picClawdOff] = handlePics(clawd, k)
-		m := dirtScale * k
-		s.backdrop = toCanvas(blurTile(tex, m, dirtBlur*float64(m)), 1)
+		s.backdrop = lawnBackdrop(a.terr, k)
 		s.W = s.p(setW)
 		s.H = s.build(time.Now())
 		s.canvas = image.NewRGBA(image.Rect(0, 0, s.W, s.H))
@@ -114,9 +107,7 @@ func TestDetailPanelFolds(t *testing.T) {
 	if clawd, err := a.char.Compose("normal", 0, "neutral"); err == nil {
 		s.pics[picClawd], s.pics[picClawdOff] = handlePics(clawd, 1)
 	}
-	if tex, err := avatar.LoadImage(assets.FS, "ui/dirt.png"); err == nil {
-		s.backdrop = toCanvas(blurTile(tex, dirtScale, dirtBlur*dirtScale), 1)
-	}
+	s.backdrop = lawnBackdrop(a.terr, 1)
 
 	// fold : le texte du premier bouton ("−" ou "+"), celui du détail (les paramètres
 	// avancés, repliables aussi, viennent après), et s'il y a la ligne « État »
@@ -363,11 +354,13 @@ func TestSettingsHeader(t *testing.T) {
 	}
 	defer s.closeFaces()
 	s.W = s.p(setW)
+	s.backdrop = lawnBackdrop(a.terr, 1)
 	full := s.build(time.Now())
 	s.H = full / 2 // la moitié : il faut défiler
 	s.scroll = s.p(100)
 	s.build(time.Now())
 	s.canvas = image.NewRGBA(image.Rect(0, 0, s.W, s.H))
+	s.contentH = full // comme draw : la barre de défilement en dépend
 	s.paint(full - s.H)
 	var title image.Point
 	for _, o := range s.ops {
@@ -407,6 +400,125 @@ func TestSettingsHeader(t *testing.T) {
 	s.release(c.Min.X+c.Dx()/2, c.Min.Y+c.Dy()/2)
 	if pendingActions.Swap(0)&actCloseSettings == 0 {
 		t.Fatal("la croix ferme la fenêtre")
+	}
+}
+
+// « Thème de cette fenêtre » : une liste déroulante, l'herbe par défaut. Un clic la
+// déroule, un clic sur « Terre » la choisit : couleurs et fond changent aussitôt, le
+// choix est retenu. Un clic ailleurs referme la liste sans rien changer, et la liste
+// ouverte couvre ce qui est dessous.
+func TestThemeSelect(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	t.Cleanup(func() { useTheme(themes[0]) })
+	a := testApp(t, prefs.Prefs{})
+	a.ov, a.cfg, a.tipSize = &fakeOverlay{}, mood.DefaultConfig, 1
+	s := &settings{a: a, k: 1}
+	if err := s.loadFaces(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.closeFaces()
+	a.set = s
+	s.W = s.p(setW)
+	s.applyTheme()
+	if colPanel != themeGrass.panel || s.backdrop == nil {
+		t.Fatalf("par défaut : panneaux %v, fond %v ; attendu l'herbe", colPanel, s.backdrop != nil)
+	}
+	find := func(text string) (image.Point, bool) {
+		for _, o := range s.ops {
+			if o.kind == opText && o.text == text {
+				return o.r.Min, true
+			}
+		}
+		return image.Point{}, false
+	}
+	click := func(p image.Point) {
+		s.press(p.X, p.Y)
+		s.release(p.X, p.Y)
+		s.build(time.Now())
+	}
+	render := func(name string) {
+		s.H = s.build(time.Now())
+		s.build(time.Now())
+		s.canvas = image.NewRGBA(image.Rect(0, 0, s.W, s.H))
+		s.paint(0)
+		savePreview(t, s, name)
+	}
+	s.build(time.Now())
+	cur, ok := find("Herbe")
+	if !ok {
+		t.Fatal("la case du thème ne montre pas « Herbe »")
+	}
+	if _, ok := find("Terre"); ok {
+		t.Fatal("liste fermée : « Terre » ne doit pas paraître")
+	}
+	click(cur.Add(image.Pt(2, 2)))
+	terre, ok := find("Terre")
+	if s.dropKey != "theme" || !ok {
+		t.Fatalf("après un clic : liste %q, « Terre » visible %v", s.dropKey, ok)
+	}
+	if !terre.In(s.drop.list) || terre.Y <= cur.Y {
+		t.Errorf("« Terre » en %v : attendu dans la liste %v, sous la case", terre, s.drop.list)
+	}
+	render("settings-theme-open.png")
+
+	// un clic ailleurs : la liste se referme, rien d'autre ne bouge
+	before := a.prefs
+	click(image.Pt(s.p(setM)+2, s.H-s.p(40)))
+	if s.dropKey != "" || a.prefs.Theme != before.Theme || a.prefs.AdvancedOpen != before.AdvancedOpen {
+		t.Fatalf("clic ailleurs : liste %q, thème %q", s.dropKey, a.prefs.Theme)
+	}
+
+	click(cur.Add(image.Pt(2, 2)))
+	terre, _ = find("Terre")
+	click(terre.Add(image.Pt(2, 2)))
+	if a.prefs.Theme != "terre" || s.dropKey != "" {
+		t.Fatalf("après « Terre » : thème %q, liste %q", a.prefs.Theme, s.dropKey)
+	}
+	if colPanel != themeDirt.panel || colAccent != themeDirt.accent || colDim.A == 0 {
+		t.Error("la terre n'a pas pris ses couleurs")
+	}
+	if s.backdrop == nil || s.backdrop.Rect.Dx() != 128*dirtScale {
+		t.Errorf("fond de terre : %v", s.backdrop)
+	}
+	if _, ok := find("Terre"); !ok {
+		t.Error("la case doit montrer « Terre »")
+	}
+	if saved, ok := prefs.Load(); !ok || saved.Theme != "terre" {
+		t.Error("le thème n'est pas retenu dans prefs.json")
+	}
+	render("settings-terre.png")
+}
+
+// Sous l'en-tête, le contenu défilé ne s'arrête pas net : il se fond dans l'herbe, en
+// ease-out (il réapparaît plus vite qu'en ligne droite), jusqu'à disparaître contre
+// l'en-tête. Tout en haut, rien n'est coupé : pas de fondu ; il monte avec le défilement.
+func TestHeaderFade(t *testing.T) {
+	for k := 1; k <= 2; k++ {
+		s := &settings{k: k}
+		for i := range fadeH {
+			if a := s.fadeAlpha(i, 0); a != 0 {
+				t.Fatalf("k=%d : sans défilement, rangée %d voilée à %d", k, i, a)
+			}
+		}
+		full := s.p(fadeH)
+		prev := 0x100
+		for i := range fadeH {
+			a := int(s.fadeAlpha(i, full))
+			if a >= prev {
+				t.Fatalf("k=%d : rangée %d voilée à %d, pas moins que la précédente (%d)", k, i, a, prev)
+			}
+			prev = a
+			// ease-out : le contenu (1 − voile) est au-dessus de la droite qui va de 0 à 1
+			if line := 1 - (float64(i)+0.5)/fadeH; float64(a)/0xff > line+0.01 {
+				t.Errorf("k=%d : rangée %d voilée à %d, plus que linéaire (%.0f)", k, i, a, line*0xff)
+			}
+		}
+		if s.fadeAlpha(0, full) < 0xf0 || s.fadeAlpha(fadeH-1, full) > 0x04 {
+			t.Errorf("k=%d : fondu de %d à %d, attendu presque plein contre l'en-tête, presque nul en bas", k, s.fadeAlpha(0, full), s.fadeAlpha(fadeH-1, full))
+		}
+		if half, whole := s.fadeAlpha(0, full/2), s.fadeAlpha(0, full); half >= whole || half == 0 {
+			t.Errorf("k=%d : à mi-défilement, %d contre %d : le fondu doit monter avec le défilement", k, half, whole)
+		}
 	}
 }
 

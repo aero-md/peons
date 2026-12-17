@@ -45,6 +45,8 @@ type Prefs struct {
 	HiddenModels []string `json:"hidden_models,omitempty"`
 	// AdvancedOpen : le panneau « Paramètres avancés » des réglages est déplié.
 	AdvancedOpen bool `json:"advanced_open,omitempty"`
+	// Theme : l'habillage de la fenêtre de réglages, « herbe » ou « terre » ; vide : l'herbe.
+	Theme string `json:"theme,omitempty"`
 }
 
 func path() (string, error) {
