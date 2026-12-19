@@ -372,11 +372,47 @@ func TestTeamsSurviveARestart(t *testing.T) {
 	if got := ids(b); !slices.Equal(got, []string{"chef", "w1"}) {
 		t.Fatalf("après reprise : %v", got)
 	}
-	b.update(t1.Add(teamGrace))
+	b.update(t1.Add(b.teamGrace()))
 	if _, _, ok := b.teams.Of("w2"); ok {
 		t.Fatal("jamais revu après la grâce, w2 doit être oublié")
 	}
 	if _, _, ok := b.teams.Of("w1"); !ok {
 		t.Fatal("w1, revu, reste dans l'équipe")
+	}
+}
+
+// La grâce des équipes est le délai « Part après » : réglée, ou « jamais ».
+func TestTeamGraceFollowsExpire(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "teams.json")
+	a := teamApp(t)
+	a.teamsFile = file
+	t0 := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	for _, id := range []string{"chef", "w1"} {
+		a.store.Apply(session.Event{Session: id, Name: "Stop"}, t0)
+	}
+	a.teams.Create("t", "chef")
+	a.teams.Join("t", "w1")
+	a.update(t0)
+
+	for _, c := range []struct {
+		expire time.Duration
+		after  time.Duration
+		kept   bool
+	}{
+		{30 * time.Minute, 29 * time.Minute, true},
+		{30 * time.Minute, 30 * time.Minute, false},
+		{mood.Forever, 10000 * time.Hour, true},
+	} {
+		b := teamApp(t)
+		b.store.Expire = c.expire
+		t1 := t0.Add(time.Minute)
+		b.teamsFile = file
+		b.loadTeams(t1)
+		b.teamsFile = "" // ne pas réécrire la sauvegarde d'un cas à l'autre
+		b.store.Apply(session.Event{Session: "chef", Name: "Stop"}, t1.Add(c.after))
+		b.update(t1.Add(c.after))
+		if _, _, ok := b.teams.Of("w1"); ok != c.kept {
+			t.Errorf("Part après %v, %v après la reprise : w1 gardé %v, attendu %v", c.expire, c.after, ok, c.kept)
+		}
 	}
 }

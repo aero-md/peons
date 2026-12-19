@@ -41,6 +41,7 @@ var opt struct {
 	happy   time.Duration
 	neutral time.Duration
 	sad     time.Duration
+	expire  time.Duration
 	work    time.Duration
 	secs    int
 	tray    bool
@@ -230,6 +231,7 @@ func runApp() {
 	fs.DurationVar(&opt.happy, "happy", mood.DefaultConfig.HappyFor, "durée neutre/content avant de passer triste (prime sur les réglages, pour ce lancement)")
 	fs.DurationVar(&opt.neutral, "neutral", mood.DefaultConfig.NeutralFor, "durée neutre, entre content et triste (prime sur les réglages, pour ce lancement)")
 	fs.DurationVar(&opt.sad, "sad", mood.DefaultConfig.SadFor, "durée triste avant de s'endormir (prime sur les réglages, pour ce lancement)")
+	fs.DurationVar(&opt.expire, "expire", session.ExpireAfter, "silence après lequel une session est oubliée et son clawd s'en va (prime sur les réglages, pour ce lancement)")
 	fs.DurationVar(&opt.work, "work", 3*time.Second, "démo : durée du « travail » après un clic gauche")
 	fs.IntVar(&opt.secs, "secs", 0, "quitter après N secondes")
 	fs.BoolVar(&opt.tray, "tray", true, "icône de zone de notification")
@@ -247,6 +249,11 @@ func runApp() {
 	fs.BoolVar(&opt.hats, "hats", false, "démo : un clawd par chapeau, dans des poses variées (repos, minage, attente, compactage) ; implique -demo")
 	fs.BoolVar(&opt.background, "background", false, "lancé par le hook : n'ouvre pas la fenêtre de réglages")
 	fs.Parse(os.Args[1:])
+	for _, d := range []*time.Duration{&opt.happy, &opt.neutral, &opt.sad, &opt.expire} {
+		if *d < 0 { // -happy -1s… : « toujours » (ou « jamais » pour -expire)
+			*d = mood.Forever
+		}
+	}
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
@@ -287,14 +294,18 @@ func runApp() {
 	a.prefs, _ = prefs.Load()
 	transcript.SetOverrides(a.prefs.ContextWindows)
 	transcript.SetHidden(a.prefs.HiddenModels)
-	if m := a.prefs.HappyMin; m > 0 && !explicit["happy"] {
-		a.cfg.HappyFor = time.Duration(m) * time.Minute
+	if m := a.prefs.HappyMin; m != 0 && !explicit["happy"] {
+		a.cfg.HappyFor = fromPref(m)
 	}
-	if m := a.prefs.NeutralMin; m > 0 && !explicit["neutral"] {
-		a.cfg.NeutralFor = time.Duration(m) * time.Minute
+	if m := a.prefs.NeutralMin; m != 0 && !explicit["neutral"] {
+		a.cfg.NeutralFor = fromPref(m)
 	}
-	if m := a.prefs.SadMin; m > 0 && !explicit["sad"] {
-		a.cfg.SadFor = time.Duration(m) * time.Minute
+	if m := a.prefs.SadMin; m != 0 && !explicit["sad"] {
+		a.cfg.SadFor = fromPref(m)
+	}
+	a.store.Expire = opt.expire
+	if m := a.prefs.ExpireMin; m != 0 && !explicit["expire"] {
+		a.store.Expire = fromPref(m)
 	}
 	a.scale = clampScale(opt.ui)
 	if s := a.prefs.Scale; s > 0 && !explicit["ui"] {
@@ -431,8 +442,32 @@ func initialPosition(p prefs.Prefs) (centerX, top int) {
 func (a *app) savePrefs() { prefs.Save(a.prefs) }
 
 func (a *app) setHappy(d time.Duration) {
-	a.cfg.HappyFor, a.prefs.HappyMin = d, int(d/time.Minute)
+	a.cfg.HappyFor, a.prefs.HappyMin = d, toPref(d)
 	a.savePrefs()
+}
+
+// toPref : une durée de réglage telle que prefs.json la garde, en minutes ; 0 y veut dire
+// « valeur par défaut », d'où prefs.Zero pour une vraie durée nulle (phase sautée) et
+// prefs.Forever pour mood.Forever (« toujours », « jamais »).
+func toPref(d time.Duration) int {
+	switch {
+	case d >= mood.Forever:
+		return prefs.Forever
+	case d < time.Minute:
+		return prefs.Zero
+	}
+	return int(d / time.Minute)
+}
+
+// fromPref : l'inverse de toPref (m non nul).
+func fromPref(m int) time.Duration {
+	switch {
+	case m == prefs.Forever:
+		return mood.Forever
+	case m < 0: // prefs.Zero, ou une valeur négative retouchée à la main
+		return 0
+	}
+	return time.Duration(m) * time.Minute
 }
 
 func clampScale(s int) int { return max(minScale, min(maxScale, s)) }
@@ -476,12 +511,19 @@ func fmtTipSize(s float64) string {
 }
 
 func (a *app) setNeutral(d time.Duration) {
-	a.cfg.NeutralFor, a.prefs.NeutralMin = d, int(d/time.Minute)
+	a.cfg.NeutralFor, a.prefs.NeutralMin = d, toPref(d)
 	a.savePrefs()
 }
 
 func (a *app) setSad(d time.Duration) {
-	a.cfg.SadFor, a.prefs.SadMin = d, int(d/time.Minute)
+	a.cfg.SadFor, a.prefs.SadMin = d, toPref(d)
+	a.savePrefs()
+}
+
+// setExpire change le silence après lequel une session est oubliée ; il compte aussitôt
+// (un délai raccourci peut faire partir des clawd au prochain passage de la boucle).
+func (a *app) setExpire(d time.Duration) {
+	a.store.Expire, a.prefs.ExpireMin = d, toPref(d)
 	a.savePrefs()
 }
 
@@ -791,7 +833,7 @@ func (a *app) syncTeams(now time.Time) {
 			case id == "":
 			case alive[id]:
 				a.teamSeen[id] = true
-			case a.teamSeen[id] || now.Sub(a.teamsLoaded) >= teamGrace:
+			case a.teamSeen[id] || now.Sub(a.teamsLoaded) >= a.teamGrace():
 				// parti, ou restauré et jamais revu : sa session ne reviendra pas
 				a.teams.Leave(id)
 				delete(a.teamSeen, id)

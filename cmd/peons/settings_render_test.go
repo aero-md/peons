@@ -71,7 +71,7 @@ func TestSettingsRender(t *testing.T) {
 				t.Errorf("k=%d : glissière %s haute de %d, la poignée de %d", k, sl.key, sl.r.Dy(), s.pics[picClawd].Rect.Dy())
 			}
 		}
-		for _, key := range []string{"scale", "tip", "island", "happy", "neutral", "sad"} {
+		for _, key := range []string{"scale", "tip", "island", "happy", "neutral", "sad", "expire"} {
 			if !keys[key] {
 				t.Errorf("k=%d : pas de glissière %q", k, key)
 			}

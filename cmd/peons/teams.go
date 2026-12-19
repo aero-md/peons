@@ -20,10 +20,12 @@ import (
 	"peons/internal/team"
 )
 
+// teamGrace : un membre retrouvé dans la sauvegarde mais jamais revu depuis le lancement
+// est oublié après ce délai (sa session ne reviendra pas : redémarrage…). C'est celui des
+// sessions (« Part après ») ; mood.Forever : jamais.
+func (a *app) teamGrace() time.Duration { return a.store.ExpireDelay() }
+
 const (
-	// teamGrace : un membre retrouvé dans la sauvegarde mais jamais revu depuis le
-	// lancement est oublié après ce délai (sa session ne reviendra pas : redémarrage…).
-	teamGrace = 2 * time.Hour
 	// queryWait : le temps laissé à la boucle pour prendre puis traiter une requête ;
 	// l'IPC coupe la connexion au bout de 2 s.
 	queryWait = 700 * time.Millisecond

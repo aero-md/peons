@@ -180,7 +180,7 @@ Le menu se ferme quand la souris s'en éloigne, ou au clic sur l'île.
 Un double-clic sur l'île (ou « Options » dans le clic droit, ou « Réglages » dans le menu de l'icône de la zone de notification) ouvre une vraie fenêtre de réglages, sur l'herbe ou la terre de l'île, au choix :
 
 - **Affichage** : « toujours au premier plan » (décoché, les autres fenêtres peuvent recouvrir les clawd), la taille des clawd (de 1× à 8×, réduite toute seule tant qu'ils ne tiennent pas dans la largeur de l'écran), celle de l'étiquette de survol (de 1× à 4× par quarts, à part), l'île, qui grandit toute seule avec le nombre de bonhommes (50 affichés au plus), ou que tu peux fixer à la main, ou carrément cacher, « toujours afficher » l'île, même quand aucune session n'est ouverte, et le « chapeau automatique », qui coiffe chaque nouveau bonhomme d'un chapeau au hasard (pas deux pareils tant qu'il en reste de libres), et le thème de la fenêtre de réglages, herbe ou terre. Survoler un réglage (ou sa pastille ⓘ) l'explique ;
-- **Comportement** : la durée des humeurs, content, neutre, triste ;
+- **Comportement** : la durée des humeurs, content, neutre, triste (de 0 min, la phase est sautée, à « toujours », le clawd y reste), et le délai après lequel une session silencieuse s'en va (30 min à 24 h, ou jamais) ;
 - la liste des sessions et le détail de celle que tu as choisie.
 
 On la déplace en l'attrapant par son titre, on l'agrandit en tirant son bord bas.

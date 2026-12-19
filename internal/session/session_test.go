@@ -259,6 +259,45 @@ func TestPruneDeadAndExpired(t *testing.T) {
 	}
 }
 
+// Le délai d'oubli se règle (Store.Expire) et compte les sous-agents : une session qui
+// attend un long sous-agent, sans événement propre, n'est pas partie.
+func TestExpireSetting(t *testing.T) {
+	s := Store{Expire: 30 * time.Minute}
+	s.Apply(ev("calme", "Stop"), at(0))
+	s.Apply(ev("parent", "PreToolUse"), at(0))
+	s.Apply(Event{Session: "parent", Name: "PreToolUse", Agent: "sub"}, at(20*time.Minute))
+	// après StaleWork (qui réveille aussi pour le parent au travail)
+	if next := s.NextCheck(at(StaleWork + time.Minute)); !next.Equal(at(30 * time.Minute)) {
+		t.Errorf("réveil à %v, attendu %v (la première expiration)", next, at(30*time.Minute))
+	}
+	if s.Prune(at(29*time.Minute), nil) {
+		t.Error("rien ne doit partir avant le délai")
+	}
+	if !s.Prune(at(30*time.Minute), nil) {
+		t.Fatal("la session calme doit partir au bout du délai réglé")
+	}
+	if got := s.Sessions(); len(got) != 1 || got[0].ID != "parent" {
+		t.Fatalf("sessions restantes : %v, attendu le parent (son sous-agent vit)", got)
+	}
+	if !s.Prune(at(50*time.Minute), nil) || len(s.Sessions()) != 0 {
+		t.Error("le parent doit partir quand son sous-agent se tait aussi longtemps")
+	}
+	s.Expire = mood.Forever // « jamais » : pas d'expiration, pas de réveil pour elle
+	s.Apply(ev("b", "Stop"), at(0))
+	if next := s.NextCheck(at(time.Minute)); !next.IsZero() {
+		t.Errorf("jamais : réveil à %v, attendu aucun", next)
+	}
+	if s.Prune(at(10000*time.Hour), nil) {
+		t.Error("jamais : la session ne doit pas expirer")
+	}
+	s.remove("b")
+	s.Expire = 0 // pas de réglage : le défaut
+	s.Apply(ev("a", "Stop"), at(time.Hour))
+	if s.Prune(at(time.Hour+ExpireAfter-time.Second), nil) || !s.Prune(at(time.Hour+ExpireAfter), nil) {
+		t.Error("sans réglage, une session part au bout d'ExpireAfter")
+	}
+}
+
 // Une session lancée puis jamais sollicitée (le « spare » du daemon, le terminal qui a
 // lancé un job en arrière-plan) perd son bonhomme après UnusedAfter ; il revient au
 // premier prompt. Le processus reste vivant : Prune la garde.

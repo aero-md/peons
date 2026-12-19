@@ -95,6 +95,69 @@ func TestBenchCycle(t *testing.T) {
 	}
 }
 
+// « Toujours » (Forever) arrête le cycle à cette phase : plus d'échéance, pas de débordement
+// des sommes de phases.
+func TestForever(t *testing.T) {
+	answered, started := Snapshot{Idle, t0, true, false}, Snapshot{Idle, t0, false, false}
+	late := t0.Add(1000 * time.Hour)
+	for _, tt := range []struct {
+		name      string
+		c         Config
+		s         Snapshot
+		want      Look
+		firstNext time.Duration // échéance vue depuis t0 ; 0 : aucune
+	}{
+		{"content toujours", Config{HappyFor: Forever, NeutralFor: 5 * time.Minute, SadFor: 10 * time.Minute}, answered, Look{BodyNormal, Happy}, 0},
+		{"content toujours, au démarrage : neutre", Config{HappyFor: Forever, NeutralFor: 5 * time.Minute, SadFor: 10 * time.Minute}, started, Look{BodyNormal, Neutral}, 0},
+		{"neutre toujours", Config{HappyFor: 2 * time.Minute, NeutralFor: Forever, SadFor: 10 * time.Minute}, answered, Look{BodyNormal, Neutral}, 2 * time.Minute},
+		{"triste toujours", Config{HappyFor: 2 * time.Minute, NeutralFor: 5 * time.Minute, SadFor: Forever, SleepFor: time.Minute, BenchFor: time.Second}, answered, Look{BodyNormal, Sad}, 2 * time.Minute},
+		{"tout toujours", Config{HappyFor: Forever, NeutralFor: Forever, SadFor: Forever}, started, Look{BodyNormal, Neutral}, 0},
+	} {
+		if got := tt.c.Resolve(tt.s, late); got != tt.want {
+			t.Errorf("%s : %v, attendu %v", tt.name, got, tt.want)
+		}
+		if got := tt.c.NextChange(tt.s, late); !got.IsZero() {
+			t.Errorf("%s : échéance %v, attendu aucune", tt.name, got)
+		}
+		want := time.Time{}
+		if tt.firstNext > 0 {
+			want = t0.Add(tt.firstNext)
+		}
+		if got := tt.c.NextChange(tt.s, t0); !got.Equal(want) {
+			t.Errorf("%s : première échéance %v, attendue %v", tt.name, got, want)
+		}
+	}
+}
+
+// Une phase à 0 min est sautée : on passe directement à la suivante.
+func TestZeroPhase(t *testing.T) {
+	answered := Snapshot{Idle, t0, true, false}
+	m := time.Minute
+	for _, tt := range []struct {
+		name string
+		c    Config
+		at   time.Duration
+		want Look
+	}{
+		{"jamais content : neutre tout de suite", Config{HappyFor: 0, NeutralFor: 5 * m, SadFor: 10 * m}, 0, Look{BodyNormal, Neutral}},
+		{"jamais neutre : triste après le content", Config{HappyFor: 2 * m, NeutralFor: 0, SadFor: 10 * m}, 2 * m, Look{BodyNormal, Sad}},
+		{"jamais triste : endormi après le neutre", Config{HappyFor: 2 * m, NeutralFor: 5 * m, SadFor: 0}, 7 * m, Look{BodySleeping, Sleeping}},
+		{"tout à 0 : endormi aussitôt", Config{}, 0, Look{BodySleeping, Sleeping}},
+	} {
+		if got := tt.c.Resolve(answered, t0.Add(tt.at)); got != tt.want {
+			t.Errorf("%s : %v, attendu %v", tt.name, got, tt.want)
+		}
+	}
+	// les échéances ne s'arrêtent pas sur une phase vide
+	c := Config{HappyFor: 2 * m, NeutralFor: 0, SadFor: 10 * m}
+	if got := c.NextChange(answered, t0); !got.Equal(t0.Add(2 * m)) {
+		t.Errorf("fin du content : %v", got.Sub(t0))
+	}
+	if got := c.NextChange(answered, t0.Add(2*m)); !got.Equal(t0.Add(12 * m)) {
+		t.Errorf("fin de la tristesse : %v", got.Sub(t0))
+	}
+}
+
 // La prochaine échéance annoncée doit bien être un changement d'aspect, banc
 // compris, après une réponse comme au démarrage.
 func TestNextChangeIsRealChangeWithBench(t *testing.T) {

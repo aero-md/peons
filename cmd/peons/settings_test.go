@@ -11,23 +11,67 @@ import (
 	"peons/internal/session"
 )
 
-// Les glissières de durée : de minute en minute jusqu'à 10, de cinq en cinq jusqu'à 120.
+// Les glissières « … pendant » : 0 min, de minute en minute jusqu'à 10, de cinq en cinq
+// jusqu'à 120, puis « toujours ».
 func TestSpanSteps(t *testing.T) {
 	if len(spanSteps) != 32 || spanSteps[0] != 1 || spanSteps[9] != 10 || spanSteps[10] != 15 || spanSteps[31] != 120 {
 		t.Fatalf("spanSteps = %v", spanSteps)
 	}
 	for d, want := range map[time.Duration]int{
-		time.Minute:       0,
-		10 * time.Minute:  9,
-		15 * time.Minute:  10,
-		120 * time.Minute: 31,
-		500 * time.Minute: 31, // au-delà : la dernière
-		20 * time.Second:  0,  // valeur venue d'un drapeau : la plus proche
-		12 * time.Minute:  9,  // entre 10 et 15 : 10 est plus près
-		13 * time.Minute:  10,
+		0:                 0, // tout à gauche : la phase est sautée
+		time.Minute:       1,
+		10 * time.Minute:  10,
+		15 * time.Minute:  11,
+		120 * time.Minute: 32,
+		500 * time.Minute: 32, // au-delà : la dernière durée, pas « toujours »
+		mood.Forever:      33, // tout à droite
+		20 * time.Second:  1,  // valeur venue d'un drapeau : la plus proche
+		12 * time.Minute:  10, // entre 10 et 15 : 10 est plus près
+		13 * time.Minute:  11,
 	} {
 		if got := spanIndex(d); got != want {
 			t.Errorf("spanIndex(%v) = %d, attendu %d", d, got, want)
+		}
+	}
+	for i, want := range map[int]string{0: "0 min", 1: "1 min", 32: "120 min", 33: "toujours"} {
+		if got := fmtSpan(spanDur(i)); got != want {
+			t.Errorf("cran %d : %q, attendu %q", i, got, want)
+		}
+	}
+	for i := range len(spanSteps) + 2 { // chaque cran ramène à lui-même
+		if got := spanIndex(spanDur(i)); got != i {
+			t.Errorf("cran %d → %v → cran %d", i, spanDur(i), got)
+		}
+	}
+}
+
+// La glissière « Part après » : 2 h (le défaut) tombe sur un cran, l'affichage reste lisible.
+func TestExpireSteps(t *testing.T) {
+	if i := stepIndex(expireSteps, session.ExpireAfter); expireSteps[i] != 120 {
+		t.Errorf("défaut sur %d min, attendu 120", expireSteps[i])
+	}
+	if i := stepIndex(expireSteps, 100*time.Hour); i != len(expireSteps)-1 {
+		t.Errorf("au-delà de 24 h : cran %d, attendu le dernier", i)
+	}
+	// le cran du bout : « jamais » (et « toujours » pour les humeurs)
+	if i := stepIndex(expireSteps, mood.Forever); i != len(expireSteps) || stepDur(expireSteps, i) != mood.Forever {
+		t.Errorf("jamais : cran %d", i)
+	}
+	// prefs.json : 0 y veut dire « défaut », une vraie durée nulle a sa propre valeur
+	for _, d := range []time.Duration{mood.Forever, 45 * time.Minute, 0} {
+		if m := toPref(d); m == 0 || fromPref(m) != d {
+			t.Errorf("prefs.json : %v ne revient pas pareil (%d)", d, m)
+		}
+	}
+	for d, want := range map[time.Duration]string{
+		mood.Forever:     "jamais",
+		45 * time.Minute: "45 min",
+		time.Hour:        "1 h",
+		90 * time.Minute: "1 h 30 min",
+		24 * time.Hour:   "24 h",
+	} {
+		if got := fmtExpire(d); got != want {
+			t.Errorf("fmtExpire(%v) = %q, attendu %q", d, got, want)
 		}
 	}
 }

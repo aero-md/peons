@@ -17,7 +17,22 @@
 // Dès qu'on le sollicite (prompt, outil, question), le bonhomme se réveille.
 package mood
 
-import "time"
+import (
+	"math"
+	"time"
+)
+
+// Forever : une phase qui ne finit jamais (« toujours » dans les réglages). Les sommes de
+// phases saturent à Forever (sat) au lieu de déborder.
+const Forever = time.Duration(math.MaxInt64)
+
+// sat additionne deux durées positives, sans dépasser Forever.
+func sat(a, b time.Duration) time.Duration {
+	if a >= Forever-b {
+		return Forever
+	}
+	return a + b
+}
 
 // Activity est ce que fait la session au moment de Snapshot.Since.
 type Activity int
@@ -70,6 +85,7 @@ type Snapshot struct {
 
 // Config fixe la durée des phases d'inactivité.
 type Config struct {
+	// Forever pour l'une d'elles : le bonhomme s'arrête à cette phase (« toujours »).
 	HappyFor   time.Duration // content après une réponse (au démarrage : neutre), avant de redevenir neutre
 	NeutralFor time.Duration // neutre, entre content et triste
 	SadFor     time.Duration // triste, avant de s'endormir
@@ -102,7 +118,7 @@ func (c Config) Resolve(s Snapshot, now time.Time) Look {
 	switch {
 	case d < c.HappyFor && s.Answered:
 		return Look{BodyNormal, Happy}
-	case d < c.HappyFor+c.NeutralFor:
+	case d < c.calm():
 		return Look{BodyNormal, Neutral}
 	case d < c.awake():
 		return Look{BodyNormal, Sad}
@@ -113,8 +129,11 @@ func (c Config) Resolve(s Snapshot, now time.Time) Look {
 	return Look{BodySleeping, Sleeping}
 }
 
+// calm : durée d'inactivité avant la tristesse.
+func (c Config) calm() time.Duration { return sat(c.HappyFor, c.NeutralFor) }
+
 // awake : durée d'inactivité avant l'endormissement.
-func (c Config) awake() time.Duration { return c.HappyFor + c.NeutralFor + c.SadFor }
+func (c Config) awake() time.Duration { return sat(c.calm(), c.SadFor) }
 
 // sleepCycle donne, après asleep de sommeil, le temps restant avant le prochain
 // réveil ou endormissement (0 : jamais) et si le bonhomme est sur le banc.
@@ -137,19 +156,25 @@ func (c Config) NextChange(s Snapshot, now time.Time) time.Time {
 		return time.Time{}
 	}
 	d := now.Sub(s.Since)
+	at := func(end time.Duration) time.Time { // une phase « toujours » n'a pas d'échéance
+		if end >= Forever {
+			return time.Time{}
+		}
+		return s.Since.Add(end)
+	}
 	if s.Waiting { // seule la fin du content change quelque chose ; la fin de l'attente vient de la session
 		if d < c.HappyFor && s.Answered {
-			return s.Since.Add(c.HappyFor)
+			return at(c.HappyFor)
 		}
 		return time.Time{}
 	}
 	switch {
 	case d < c.HappyFor && s.Answered:
-		return s.Since.Add(c.HappyFor)
-	case d < c.HappyFor+c.NeutralFor: // au démarrage, neutre dès le début : pas d'échéance à HappyFor
-		return s.Since.Add(c.HappyFor + c.NeutralFor)
+		return at(c.HappyFor)
+	case d < c.calm(): // au démarrage, neutre dès le début : pas d'échéance à HappyFor
+		return at(c.calm())
 	case d < c.awake():
-		return s.Since.Add(c.awake())
+		return at(c.awake())
 	}
 	if left, _ := c.sleepCycle(d - c.awake()); left > 0 {
 		return now.Add(left)

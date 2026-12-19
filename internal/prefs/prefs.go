@@ -11,7 +11,8 @@ import (
 
 // Prefs : la fenêtre est repérée par le centre de son bord haut, pour qu'elle
 // reste en place quand le nombre de bonhommes la fait grandir ou rétrécir.
-// Une durée à zéro veut dire « valeur par défaut ».
+// Une durée à zéro veut dire « valeur par défaut » ; Zero et Forever, les deux bouts des
+// glissières de durée.
 type Prefs struct {
 	CenterX    int  `json:"center_x"`
 	Top        int  `json:"top"`
@@ -19,6 +20,9 @@ type Prefs struct {
 	HappyMin   int  `json:"happy_min,omitempty"`
 	NeutralMin int  `json:"neutral_min,omitempty"`
 	SadMin     int  `json:"sad_min,omitempty"`
+	// ExpireMin : une session sans événement depuis ce délai est oubliée ; 0 : défaut (2 h),
+	// Forever : jamais.
+	ExpireMin int `json:"expire_min,omitempty"`
 	Scale      int  `json:"scale,omitempty"` // pixels d'écran par pixel de sprite ; 0 : défaut
 	// TipSize : taille de l'étiquette de survol, par quarts (1, 1,25, 1,5…) ; 0 : défaut.
 	// TipScale est l'ancienne clé, entière : lue tant que TipSize est à zéro, effacée
@@ -51,6 +55,13 @@ type Prefs struct {
 	// Theme : l'habillage de la fenêtre de réglages, « herbe » ou « terre » ; vide : l'herbe.
 	Theme string `json:"theme,omitempty"`
 }
+
+// Les durées en minutes (HappyMin…) gardent 0 pour « valeur par défaut » ; ces deux
+// valeurs disent les bouts des glissières.
+const (
+	Forever = -1 // « toujours » (humeurs), « jamais » (départ d'une session)
+	Zero    = -2 // 0 min : la phase d'humeur est sautée
+)
 
 func path() (string, error) {
 	dir, err := os.UserConfigDir()

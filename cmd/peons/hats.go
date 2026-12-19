@@ -239,7 +239,7 @@ func (a *app) forgetHats(now time.Time, alive map[string]bool) {
 		switch {
 		case alive[id]:
 			a.hatSeen[id] = true
-		case a.hatSeen[id] || now.Sub(a.teamsLoaded) >= teamGrace:
+		case a.hatSeen[id] || now.Sub(a.teamsLoaded) >= a.teamGrace():
 			delete(a.hats, id)
 			delete(a.hatSeq, id)
 			delete(a.hatSeen, id)

@@ -1102,6 +1102,8 @@ func (s *settings) build(now time.Time) (height int) {
 	// --- Comportement
 	panel, y = s.beginPanel(y)
 	y = s.section(y, "Comportement")
+	y += s.hint(y, "Après une réponse, le clawd est content. Passé chaque délai, il passe à l'humeur suivante (neutre, puis triste), jusqu'à s'endormir.", colMuted)
+	y += s.p(8)
 	spans := []struct {
 		key, name string
 		d         time.Duration
@@ -1113,10 +1115,17 @@ func (s *settings) build(now time.Time) (height int) {
 	}
 	for _, sp := range spans {
 		set := sp.set
-		y += s.slider(y, sp.key, sp.name, fmtSpan(sp.d), len(spanSteps), spanIndex(sp.d),
-			func(i int) { set(time.Duration(spanSteps[i]) * time.Minute) })
+		y += s.slider(y, sp.key, sp.name, fmtSpan(sp.d), len(spanSteps)+2, spanIndex(sp.d),
+			func(i int) { set(spanDur(i)) })
 	}
-	y += s.hint(y, "Puis il s'endort jusqu'à la prochaine sollicitation.", colMuted)
+	y += s.p(8)
+	expire := a.store.Expire
+	if expire <= 0 {
+		expire = session.ExpireAfter
+	}
+	y += s.sliderInfo(y, "expire", "Part après", "Une session sans aucun événement (prompt, outil, réponse, sous-agent) depuis ce délai est oubliée : son clawd s'en va, et revient à la prochaine sollicitation. Un terminal fermé, lui, est repéré tout de suite. Vaut aussi pour les équipes et les chapeaux d'une session pas revue depuis le lancement de Peons.",
+		fmtExpire(expire), len(expireSteps)+1, stepIndex(expireSteps, expire),
+		func(i int) { a.setExpire(stepDur(expireSteps, i)) })
 	y = s.endPanel(panel, y)
 
 	// --- Sessions
@@ -1343,16 +1352,68 @@ var spanSteps = func() (steps []int) {
 	return steps
 }()
 
-// spanIndex : la position de la glissière la plus proche de d (qui peut venir d'un
-// drapeau et ne tomber sur aucune).
+// Les glissières « … pendant » ont en plus un cran tout à gauche : 0 min, la phase est
+// sautée. Leurs crans : 0, spanSteps, toujours.
+
+// spanIndex : la position de la glissière « … pendant » la plus proche de d.
 func spanIndex(d time.Duration) int {
+	if d <= 0 {
+		return 0
+	}
+	return 1 + stepIndex(spanSteps, d)
+}
+
+// spanDur : la durée du cran i d'une glissière « … pendant ».
+func spanDur(i int) time.Duration {
+	if i <= 0 {
+		return 0
+	}
+	return stepDur(spanSteps, i-1)
+}
+
+// expireSteps : les délais que propose la glissière « Part après », en minutes : de
+// 30 min à 24 h, de plus en plus espacés, puis « jamais ».
+var expireSteps = []int{30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440}
+
+// Les glissières de durée ont un cran de plus que leurs steps, au bout : mood.Forever
+// (« toujours » pour les humeurs, « jamais » pour le départ).
+
+// stepDur : la durée du cran i d'une glissière de durée.
+func stepDur(steps []int, i int) time.Duration {
+	if i >= len(steps) {
+		return mood.Forever
+	}
+	return time.Duration(steps[i]) * time.Minute
+}
+
+// stepIndex : la position, parmi steps (en minutes) et le cran Forever qui les suit, la
+// plus proche de d (qui peut venir d'un drapeau ou de prefs.json et ne tomber sur aucune).
+func stepIndex(steps []int, d time.Duration) int {
+	if d >= mood.Forever {
+		return len(steps)
+	}
 	best := 0
-	for i, m := range spanSteps {
-		if math.Abs(d.Minutes()-float64(m)) < math.Abs(d.Minutes()-float64(spanSteps[best])) {
+	for i, m := range steps {
+		if math.Abs(d.Minutes()-float64(m)) < math.Abs(d.Minutes()-float64(steps[best])) {
 			best = i
 		}
 	}
 	return best
+}
+
+// fmtExpire : « 45 min », « 2 h », « 1 h 30 min », « jamais ».
+func fmtExpire(d time.Duration) string {
+	if d >= mood.Forever {
+		return "jamais"
+	}
+	d = d.Round(time.Minute)
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d h %02d min", int(d.Hours()), int(d.Minutes())%60)
 }
 
 // effective : parmi all, la session choisie, sinon la plus récemment active.
@@ -1439,8 +1500,12 @@ func fmtDur(d time.Duration) string {
 	return fmt.Sprintf("%d h %02d min", int(d.Hours()), int(d.Minutes())%60)
 }
 
-// fmtSpan : durée de réglage, en minutes quand elle est ronde.
+// fmtSpan : durée de réglage, en minutes quand elle est ronde (« 0 min » : phase sautée) ;
+// « toujours ».
 func fmtSpan(d time.Duration) string {
+	if d >= mood.Forever {
+		return "toujours"
+	}
 	if d%time.Minute == 0 {
 		return fmt.Sprintf("%d min", int(d/time.Minute))
 	}

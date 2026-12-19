@@ -23,8 +23,9 @@ const (
 	// silencieuse est oubliée. Au moins autant que de bonhommes affichés (maxShown,
 	// dans cmd/peons), avec de la marge pour les sessions sans bonhomme (UnusedAfter).
 	MaxSessions = 64
-	// ExpireAfter : une session sans aucun événement depuis ce délai est
-	// considérée comme partie (terminal fermé sans SessionEnd, PID inconnu).
+	// ExpireAfter : par défaut (voir Store.Expire), une session sans aucun événement
+	// depuis ce délai est considérée comme partie (terminal fermé sans SessionEnd, PID
+	// inconnu, ou simplement laissée de côté).
 	ExpireAfter = 2 * time.Hour
 	// StaleWork : Claude « travaille » depuis ce délai sans le moindre événement.
 	// Un tour interrompu avec Échap n'envoie pas de Stop ; sans cette limite, le
@@ -171,6 +172,30 @@ type Store struct {
 	// KeepUnused garde leur bonhomme aux sessions qui n'ont jamais servi (voir
 	// UnusedAfter) : celles de la démo ne reçoivent pas forcément de prompt.
 	KeepUnused bool
+	// Expire : le silence après lequel une session est oubliée (réglage) ; zéro : ExpireAfter ;
+	// mood.Forever : jamais (seuls SessionEnd, un processus mort ou MaxSessions la font partir).
+	Expire time.Duration
+}
+
+// ExpireDelay : le délai d'oubli en vigueur ; mood.Forever : jamais.
+func (s *Store) ExpireDelay() time.Duration {
+	if s.Expire > 0 {
+		return s.Expire
+	}
+	return ExpireAfter
+}
+
+// lastSeen : le dernier signe de vie de la session, ses sous-agents compris. Ceux-ci ne
+// touchent pas à Last (voir Apply), mais une session qui attend un long sous-agent n'est
+// pas partie pour autant.
+func (sess *Session) lastSeen() time.Time {
+	t := sess.Last
+	for _, a := range sess.agents {
+		if a.last.After(t) {
+			t = a.last
+		}
+	}
+	return t
 }
 
 // Sessions donne les sessions dans l'ordre d'affichage. Le slice appartient au Store.
@@ -489,7 +514,7 @@ func (sess *Session) refresh() {
 	}
 }
 
-// Prune retire les sessions parties : inactives depuis ExpireAfter, ou dont le
+// Prune retire les sessions parties : inactives depuis Expire (sous-agents compris), ou dont le
 // processus Claude Code est mort (alive est interrogé au plus toutes les
 // LivenessEvery). Renvoie vrai si l'ensemble a changé.
 func (s *Store) Prune(now time.Time, alive func(pid uint32, started int64) bool) bool {
@@ -497,9 +522,9 @@ func (s *Store) Prune(now time.Time, alive func(pid uint32, started int64) bool)
 	if check {
 		s.nextLive = now.Add(LivenessEvery)
 	}
-	kept, changed := s.sessions[:0], false
+	kept, changed, expire := s.sessions[:0], false, s.ExpireDelay()
 	for _, sess := range s.sessions {
-		gone := now.Sub(sess.Last) >= ExpireAfter ||
+		gone := now.Sub(sess.lastSeen()) >= expire ||
 			(!sess.resuming.IsZero() && now.Sub(sess.resuming) >= ResumeGrace) ||
 			(check && sess.PID != 0 && alive != nil && !alive(sess.PID, sess.Started))
 		if gone {
@@ -523,8 +548,11 @@ func (s *Store) NextCheck(now time.Time) time.Time {
 			next = t
 		}
 	}
+	expire := s.ExpireDelay()
 	for _, sess := range s.sessions {
-		soon(sess.Last.Add(ExpireAfter))
+		if expire < mood.Forever {
+			soon(sess.lastSeen().Add(expire))
+		}
 		if !s.KeepUnused && !sess.used && sess.shown(now) { // elle disparaîtra si personne ne s'en sert
 			soon(sess.Opened.Add(UnusedAfter))
 		}
