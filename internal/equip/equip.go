@@ -17,7 +17,9 @@
 //     un chapeau choisi à la main, qui revient quand l'équipe n'est plus.
 //
 // La pioche et le casque sont dessinés dans la palette de la pioche (diamant) ; chaque
-// équipe les recolore avec la sienne.
+// équipe les recolore avec la sienne. Hors équipe, la pioche de minage prend la couleur
+// du réglage « Pioche par défaut » (SetDefault, 22/12/2026), diamant si rien n'est choisi ;
+// elle n'est toujours ni tenue ni posée au repos.
 package equip
 
 import (
@@ -147,7 +149,19 @@ type Set struct {
 	holds  map[string]*hold              // par corps qui tient la pioche
 	noHand map[*image.NRGBA]*image.NRGBA // frame de corps sans la main
 	tops   map[*image.NRGBA]int          // rangée du haut de la tête, par image de corps
+	def    team.Color                    // la couleur de la pioche hors équipe
 }
+
+// SetDefault : la pioche de minage des clawd hors équipe est de couleur c (diamant : celle
+// des sprites, sans recoloration). Une couleur inconnue est ignorée.
+func (s *Set) SetDefault(c team.Color) {
+	if s.kits[c] != nil {
+		s.def = c
+	}
+}
+
+// Default : la couleur de la pioche hors équipe.
+func (s *Set) Default() team.Color { return s.def }
 
 // Load prépare l'équipement : la pioche de l'effet mining_pickaxe, les chapeaux de
 // hats/ (dont le casque du chef, hats/helmet), les mains des corps qui tiennent la pioche.
@@ -161,7 +175,7 @@ func Load(fsys fs.FS, c *avatar.Character) (*Set, error) {
 		return nil, err
 	}
 	s := &Set{char: c, kits: map[team.Color]*Kit{}, hats: map[string]*Hat{}, pickOf: map[*image.NRGBA]int{},
-		holds: map[string]*hold{}, noHand: map[*image.NRGBA]*image.NRGBA{}, tops: map[*image.NRGBA]int{}}
+		holds: map[string]*hold{}, noHand: map[*image.NRGBA]*image.NRGBA{}, tops: map[*image.NRGBA]int{}, def: team.Diamant}
 	for _, h := range hats {
 		s.hats[h.ID] = h
 		if h.Manual {
@@ -280,15 +294,20 @@ func (s *Set) Worn(o Outfit) *Hat {
 // un calque par effet) ; frame : la frame du corps. Il rend les calques à dessiner dans
 // l'ordre, positions relatives au coin haut-gauche du corps (le premier calque reste le
 // corps), et l'indice du premier effet : les particules des sous-agents s'intercalent
-// là, donc passent devant le chapeau. Sans équipe connue ni chapeau : les calques tels quels.
+// là, donc passent devant le chapeau. Sans équipe connue ni chapeau, pioche par défaut en
+// diamant : les calques tels quels.
 func (s *Set) Dress(body string, frame int, ls []avatar.Sprite, o Outfit) (out []avatar.Sprite, fx int) {
-	var k *Kit
+	var k *Kit // l'équipement d'équipe : pioche tenue ou posée, casque
 	if o.InTeam {
 		k = s.kits[o.Team]
 	}
+	pick := k // la pioche de minage
+	if !o.InTeam && s.def != team.Diamant {
+		pick = s.kits[s.def]
+	}
 	hat := s.Worn(o)
 	b := s.char.Bodies[body]
-	if k == nil && hat == nil || b == nil || len(ls) == 0 {
+	if k == nil && hat == nil && pick == nil || b == nil || len(ls) == 0 {
 		nfx := 0
 		if b != nil {
 			nfx = len(b.FX)
@@ -331,8 +350,8 @@ func (s *Set) Dress(body string, frame int, ls []avatar.Sprite, o Outfit) (out [
 	}
 	fx = len(out)
 	for _, l := range ls[n:] {
-		if i, ok := s.pickOf[l.Image]; ok && k != nil {
-			l.Image = k.Pick[i]
+		if i, ok := s.pickOf[l.Image]; ok && pick != nil {
+			l.Image = pick.Pick[i]
 		}
 		out = append(out, l)
 	}

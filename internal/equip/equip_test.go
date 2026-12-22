@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,6 +91,12 @@ func dressed(t *testing.T, c *avatar.Character, s *Set, body string, frame int, 
 // wearing : la pose habillée d'une tenue quelconque (équipe, chapeau).
 func wearing(t *testing.T, c *avatar.Character, s *Set, body string, frame int, o Outfit) ([]avatar.Sprite, int) {
 	t.Helper()
+	return s.Dress(body, frame, layers(t, c, body, frame), o)
+}
+
+// layers : les calques nus d'une pose, effets à leur frame 0.
+func layers(t *testing.T, c *avatar.Character, body string, frame int) []avatar.Sprite {
+	t.Helper()
 	p := c.At(body, 0)
 	p.Body = frame
 	for i := range p.FX {
@@ -103,7 +110,7 @@ func wearing(t *testing.T, c *avatar.Character, s *Set, body string, frame int, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s.Dress(body, frame, ls, o)
+	return ls
 }
 
 // La pioche debout est celle de l'exemple retouché (île du fer, 04/12/2026), avec la
@@ -211,6 +218,51 @@ func TestBodyLosesItsHand(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// La pioche par défaut : hors équipe, la pioche de minage prend sa couleur, sans rien
+// d'autre (ni pioche tenue au repos, ni casque) ; en équipe, c'est celle de l'équipe qui
+// compte. Le diamant rend les calques tels quels.
+func TestDefaultPickaxe(t *testing.T) {
+	c, s := load(t)
+	plain := func(body string) []avatar.Sprite {
+		ls, _ := wearing(t, c, s, body, 0, Outfit{})
+		return ls
+	}
+	// pickIn : la pioche de minage parmi les calques (frame 0), telle quelle ou recolorée
+	pickIn := func(ls []avatar.Sprite) *image.NRGBA {
+		for _, l := range ls {
+			if _, ok := s.pickOf[l.Image]; ok {
+				return l.Image
+			}
+			for _, k := range s.kits {
+				if slices.Contains(k.Pick, l.Image) {
+					return l.Image
+				}
+			}
+		}
+		return nil
+	}
+	if s.Default() != team.Diamant || pickIn(plain("mining")) != c.FX[miningFX].Frames[0].Image {
+		t.Fatal("par défaut, la pioche reste en diamant, sprite d'origine")
+	}
+	s.SetDefault(team.Or)
+	t.Cleanup(func() { s.SetDefault(team.Diamant) })
+	if got := pickIn(plain("mining")); got != s.Kit(team.Or).Pick[0] {
+		t.Fatal("hors équipe, la pioche de minage doit être en or")
+	}
+	if ls, _ := wearing(t, c, s, "mining", 0, Outfit{InTeam: true, Team: team.Fer}); pickIn(ls) != s.Kit(team.Fer).Pick[0] {
+		t.Fatal("en équipe, la pioche reste à la couleur de l'équipe")
+	}
+	for _, body := range []string{"normal", "sleeping"} {
+		if ls := plain(body); len(ls) != len(layers(t, c, body, 0)) {
+			t.Errorf("%s : hors équipe, rien d'ajouté au repos (%d calques)", body, len(ls))
+		}
+	}
+	s.SetDefault(team.Color(99))
+	if s.Default() != team.Or {
+		t.Error("une couleur inconnue doit être ignorée")
 	}
 }
 

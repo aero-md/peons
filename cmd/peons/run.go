@@ -292,6 +292,7 @@ func runApp() {
 		start:     time.Now(),
 	}
 	a.prefs, _ = prefs.Load()
+	a.applyPickaxe()
 	transcript.SetOverrides(a.prefs.ContextWindows)
 	transcript.SetHidden(a.prefs.HiddenModels)
 	if m := a.prefs.HappyMin; m != 0 && !explicit["happy"] {
@@ -1271,7 +1272,7 @@ func (a *app) seedDemo(now time.Time) {
 
 // seedTeamsDemo (-teams) : deux équipes et un clawd hors équipe. Les sessions arrivent
 // mêlées, l'île les regroupe : chaque chef suivi de ses ouvriers. Les couleurs suivent les
-// vraies règles (tirées au hasard, le diamant en dernier). Le premier chef mine (casque de
+// vraies règles (tirées au hasard, la pioche par défaut en dernier). Le premier chef mine (casque de
 // 3/4), le second compacte (casque posé au sol) ; un clic du milieu fait partir un membre.
 // Pour voir le sommeil sans attendre : -happy 3s -neutral 3s -sad 3s.
 func (a *app) seedTeamsDemo(now time.Time) {

@@ -54,6 +54,9 @@ type Prefs struct {
 	AdvancedOpen bool `json:"advanced_open,omitempty"`
 	// Theme : l'habillage de la fenêtre de réglages, « herbe » ou « terre » ; vide : l'herbe.
 	Theme string `json:"theme,omitempty"`
+	// Pickaxe : le matériau de la pioche des clawd hors équipe (« or », « fer »…, voir
+	// team.ParseColor) ; vide ou inconnu : le diamant. Les équipes l'évitent.
+	Pickaxe string `json:"pickaxe,omitempty"`
 }
 
 // Les durées en minutes (HappyMin…) gardent 0 pour « valeur par défaut » ; ces deux

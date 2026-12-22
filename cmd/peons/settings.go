@@ -1095,6 +1095,8 @@ func (s *settings) build(now time.Time) (height int) {
 		y += s.checkboxInfo(y, "Chapeau automatique", "À son apparition, un clawd a un chapeau aléatoire.",
 			a.prefs.AutoHat, func() { a.setAutoHat(!a.prefs.AutoHat) })
 	}
+	y += s.selectBox(y, "pickaxe", "Pioche par défaut", "Le matériau de la pioche des clawd hors équipe. Les équipes prennent d'abord les autres matériaux, pour qu'on les distingue.",
+		pickaxeLabels(), pickaxeIndex(pickaxeColor(a.prefs.Pickaxe)), func(i int) { a.setPickaxe(pickaxes[i].color) })
 	y += s.selectBox(y, "theme", "Thème de cette fenêtre", "L'habillage de la fenêtre de réglages.",
 		themeLabels(), themeIndex(a.prefs.Theme), func(i int) { a.setTheme(themes[i].key) })
 	y = s.endPanel(panel, y)

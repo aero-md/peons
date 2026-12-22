@@ -60,6 +60,36 @@ func TestDiamondLast(t *testing.T) {
 	}
 }
 
+// Une autre pioche par défaut : c'est elle qui est donnée en dernier, et le diamant
+// devient une couleur comme les autres.
+func TestDefaultPickaxeLast(t *testing.T) {
+	for trial := 0; trial < 200; trial++ {
+		r := New(nil)
+		r.SetDefault(Or)
+		seen := map[Color]bool{}
+		for i := 0; i < 5; i++ {
+			c := r.Create(fmt.Sprint("t", i), fmt.Sprint("c", i)).Color
+			if c == Or || seen[c] {
+				t.Fatalf("équipe %d : %v (déjà données : %v)", i+1, c, seen)
+			}
+			seen[c] = true
+		}
+		if !seen[Diamant] {
+			t.Fatalf("le diamant doit être donné avant l'or : %v", seen)
+		}
+		if c := r.Create("t5", "c5").Color; c != Or {
+			t.Fatalf("6e équipe : %v, or attendu", c)
+		}
+	}
+	r := New(first)
+	r.SetDefault(Color(99)) // ignorée : le diamant reste la pioche par défaut
+	for i := 0; i < 5; i++ {
+		if c := r.Create(fmt.Sprint("t", i), fmt.Sprint("c", i)).Color; c == Diamant {
+			t.Fatalf("couleur invalide acceptée : diamant donné à l'équipe %d", i+1)
+		}
+	}
+}
+
 // Le tirage se fait parmi les couleurs libres hors diamant.
 func TestRandomAmongFree(t *testing.T) {
 	var asked []int

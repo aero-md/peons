@@ -5,8 +5,9 @@
 //
 // Règles (décidées le 05/12/2026) :
 //   - la couleur d'une nouvelle équipe est tirée au hasard parmi celles qui ne sont pas
-//     prises ; le diamant, couleur de la pioche classique, n'est donné que quand les cinq
-//     autres sont prises, pour ne pas confondre une équipe avec des clawd hors équipe ;
+//     prises ; la couleur de la pioche par défaut (le diamant, sauf réglage « Pioche par
+//     défaut », 22/12/2026 : voir SetDefault) n'est donnée que quand les cinq autres sont
+//     prises, pour ne pas confondre une équipe avec des clawd hors équipe ;
 //   - quand toutes sont prises, on reprend le cycle dans l'ordre de création des équipes :
 //     la 7e prend la couleur de la plus ancienne, la 8e celle de la suivante… ;
 //   - une équipe vit jusqu'au départ de son dernier membre, chef compris : les ouvriers
@@ -28,9 +29,12 @@ const (
 	Fer
 	Or
 	Netherite
-	Diamant // la pioche classique est déjà turquoise : donné en dernier
+	Diamant // la pioche classique, turquoise : la pioche par défaut, sauf réglage
 	numColors
 )
+
+// Valid : c est l'une des couleurs.
+func (c Color) Valid() bool { return c >= 0 && c < numColors }
 
 var colorNames = [numColors]string{"bois", "cuivre", "fer", "or", "netherite", "diamant"}
 
@@ -135,15 +139,24 @@ func (t *Team) empty() bool { return t.Chief == "" && len(t.Members) == 0 }
 type Registry struct {
 	teams []*Team
 	reuse int             // couleurs reprises depuis que toutes sont prises (le cycle)
+	def   Color           // la couleur de la pioche hors équipe : donnée en dernier
 	intN  func(n int) int // tirage dans [0, n) ; remplaçable pour les tests
 }
 
-// New rend un registre vide ; intN nil = tirage aléatoire.
+// New rend un registre vide, pioche par défaut en diamant ; intN nil = tirage aléatoire.
 func New(intN func(n int) int) *Registry {
 	if intN == nil {
 		intN = rand.IntN
 	}
-	return &Registry{intN: intN}
+	return &Registry{intN: intN, def: Diamant}
+}
+
+// SetDefault : la pioche des clawd hors équipe est de couleur c ; les nouvelles équipes
+// l'évitent tant qu'il en reste d'autres. Les équipes déjà là gardent la leur.
+func (r *Registry) SetDefault(c Color) {
+	if c.Valid() {
+		r.def = c
+	}
 }
 
 // Teams donne les équipes vivantes dans l'ordre de création. Le slice appartient au registre.
@@ -180,8 +193,8 @@ func (r *Registry) pick() Color {
 		used[t.Color] = true
 	}
 	var free []Color
-	for c := Bois; c < Diamant; c++ {
-		if !used[c] {
+	for c := Bois; c < numColors; c++ {
+		if !used[c] && c != r.def {
 			free = append(free, c)
 		}
 	}
@@ -189,9 +202,9 @@ func (r *Registry) pick() Color {
 		r.reuse = 0
 		return free[r.intN(len(free))]
 	}
-	if !used[Diamant] {
+	if !used[r.def] {
 		r.reuse = 0
-		return Diamant
+		return r.def
 	}
 	// toutes prises : les couleurs dans l'ordre de création des équipes, sans doublon
 	var cycle []Color
