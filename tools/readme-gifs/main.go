@@ -212,6 +212,7 @@ type canvas struct {
 	island   *image.NRGBA
 	numSlots int
 	slot     int // écart d'un corps au suivant
+	bar      *image.NRGBA // barre des tâches, par-dessus les bonhommes (île cachée) ; nil : aucune
 }
 
 func (wd *world) newCanvas(n int) *canvas { return wd.canvasWith(n, wd.slot, wd.reach) }
@@ -232,6 +233,34 @@ func (wd *world) canvasWith(n, slot int, reach image.Rectangle) *canvas {
 	c.island = image.NewNRGBA(image.Rect(0, 0, c.w, c.h))
 	src := wd.terr.Build(picks)
 	draw.Draw(c.island, src.Bounds().Add(image.Pt(c.g.islandX, c.ground-wd.terr.Feet)), src, image.Point{}, draw.Src)
+	return c
+}
+
+// newBarCanvas : l'île cachée (réglage « Afficher l'île »), les bonhommes posés sur la
+// barre des tâches. Elle est dessinée après eux : dans l'app, le bas de la roche du
+// mineur est coupé à la ligne des pieds. Seul décor du README qui ne vienne pas des assets.
+func (wd *world) newBarCanvas(n int) *canvas {
+	const barH = 11
+	c := wd.newCanvas(n)
+	c.h = c.ground + barH
+	c.island = image.NewNRGBA(image.Rect(0, 0, c.w, c.h))
+	c.bar = image.NewNRGBA(c.island.Rect)
+	fill := func(x, y, w, h int, col color.NRGBA) {
+		draw.Draw(c.bar, image.Rect(x, c.ground+y, x+w, c.ground+y+h), image.NewUniform(col), image.Point{}, draw.Src)
+	}
+	light := color.NRGBA{0xe8, 0xec, 0xf2, 0xff}
+	fill(0, 0, c.w, barH, color.NRGBA{0x1f, 0x24, 0x2e, 0xff})
+	for _, p := range []image.Point{{5, 3}, {8, 3}, {5, 6}, {8, 6}} { // le bouton Démarrer
+		fill(p.X, p.Y, 2, 2, light)
+	}
+	for k, col := range []color.NRGBA{{0xf2, 0xc1, 0x4e, 0xff}, {0x4a, 0x9f, 0xe0, 0xff}, {0x5b, 0xb9, 0x74, 0xff}} { // des applications ouvertes
+		x := 17 + k*12
+		fill(x, 2, 6, 6, col)
+		fill(x-1, barH-1, 8, 1, color.NRGBA{0x7f, 0xb4, 0xe6, 0xff})
+	}
+	for _, x := range []int{0, 3, 7, 10} { // l'horloge
+		fill(c.w-18+x, 3, 2, 4, light)
+	}
 	return c
 }
 
@@ -292,13 +321,20 @@ type crew struct {
 // crewPose : pose, habillée de l'équipement de son équipe (run.go : dress).
 func crewPose(body, emotion string, clock func(time.Duration) time.Duration, cr crew, agents ...agent) actor {
 	return func(c *canvas, dst *image.NRGBA, i int, t time.Duration) {
-		c.dressedLayers(dst, i, body, emotion, clock(t), cr)
+		c.dressedLayers(dst, i, body, emotion, clock(t), equip.Outfit{InTeam: true, Team: cr.color, Chief: cr.chief})
 		c.drawAgents(dst, i, agents, t)
 	}
 }
 
-// dressedLayers : layers, avec la pioche et le casque de l'équipe (equip.Set.Dress).
-func (c *canvas) dressedLayers(dst *image.NRGBA, i int, body, emotion string, elapsed time.Duration, cr crew) {
+// hatPose : pose, coiffée d'un chapeau (son identifiant dans assets/hats).
+func hatPose(body, emotion string, clock func(time.Duration) time.Duration, hat string) actor {
+	return func(c *canvas, dst *image.NRGBA, i int, t time.Duration) {
+		c.dressedLayers(dst, i, body, emotion, clock(t), equip.Outfit{Hat: hat})
+	}
+}
+
+// dressedLayers : layers, avec l'équipement : pioche et casque d'équipe, ou chapeau (equip.Set.Dress).
+func (c *canvas) dressedLayers(dst *image.NRGBA, i int, body, emotion string, elapsed time.Duration, o equip.Outfit) {
 	ch := c.wd.char
 	p := ch.At(body, elapsed)
 	p.Blink, _ = ch.Blinking(body, emotion, elapsed, blinkSeed(fmt.Sprint("readme-", i)))
@@ -306,7 +342,7 @@ func (c *canvas) dressedLayers(dst *image.NRGBA, i int, body, emotion string, el
 	if err != nil {
 		panic(err)
 	}
-	ls, _ = c.wd.kit.Dress(body, p.Body, ls, equip.Outfit{InTeam: true, Team: cr.color, Chief: cr.chief})
+	ls, _ = c.wd.kit.Dress(body, p.Body, ls, o)
 	x0, y0 := c.slotX(i), c.ground-ls[0].Image.Bounds().Dy()
 	for _, l := range ls {
 		draw.Draw(dst, l.Image.Bounds().Add(image.Pt(x0+l.At.X, y0+l.At.Y)), l.Image, image.Point{}, draw.Over)
@@ -585,6 +621,9 @@ func (cl *clip) render(t time.Duration) *image.NRGBA {
 	for i, a := range cl.acts {
 		a(cl.c, img, i, t)
 	}
+	if cl.c.bar != nil {
+		draw.Draw(img, img.Rect, cl.c.bar, image.Point{}, draw.Over)
+	}
 	return img
 }
 
@@ -788,6 +827,15 @@ func main() {
 		pose("sleeping", "sleeping", since(1200*time.Millisecond)),
 	}}).encode(filepath.Join(*out, "scene.gif"))
 
+	// l'île cachée : la même vie, posée sur la barre des tâches
+	(&clip{name: "sans-ile", scale: 4, c: wd.newBarCanvas(5), stp: step, total: lcm(wd.cycle("sleeping"), wd.cycle("mining")), acts: []actor{
+		pose("normal", "happy", since(400*time.Millisecond)),
+		pose("mining", "neutral", t0),
+		pose("alert", "neutral", since(150*time.Millisecond)),
+		pose("normal", "neutral", since(300*time.Millisecond)),
+		pose("sleeping", "sleeping", since(1200*time.Millisecond)),
+	}}).encode(filepath.Join(*out, "sans-ile.gif"))
+
 	// les équipes (/peons:crew), sur une île où les bonhommes s'écartent un peu (l'écart des
 	// équipes) : un clawd hors équipe, classique ; l'équipe or (le chef mine, casque de 3/4 ;
 	// un ouvrier au repos tient sa pioche, l'autre brandit le panneau) ; l'équipe fer (le chef
@@ -825,6 +873,17 @@ func main() {
 		miners = append(miners, crewPose("mining", "neutral", since(time.Duration(k%2)*300*time.Millisecond), crew{col, false}))
 	}
 	(&clip{name: "materiaux", scale: 4, c: wd.newTeamCanvas(6), stp: step, total: wd.cycle("mining"), acts: miners}).encode(filepath.Join(*out, "materiaux.gif"))
+
+	// quelques chapeaux (menu du clic droit), au repos, sauf le viking qui mine
+	var hats []actor
+	for k, id := range []string{"crown", "sombrero", "brain_slug", "viking", "top_hat", "propeller_cap", "jester"} {
+		body := "normal"
+		if id == "viking" {
+			body = "mining"
+		}
+		hats = append(hats, hatPose(body, "neutral", since(time.Duration(k%3)*250*time.Millisecond), id))
+	}
+	(&clip{name: "chapeaux", scale: 4, c: wd.newTeamCanvas(7), stp: step, total: lcm(wd.cycle("mining"), wd.cycle("normal")), acts: hats}).encode(filepath.Join(*out, "chapeaux.gif"))
 }
 
 // miningClip : un cycle de la roche (une minute de minage, comprimée : 0,6 s par palier de fissure), puis l'explosion.
